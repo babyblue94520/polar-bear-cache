@@ -11,6 +11,8 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import pers.clare.polarbearcache.*;
 import pers.clare.polarbearcache.event.EventDataCodec;
+import pers.clare.polarbearcache.metrics.CacheMetricsProvider;
+import pers.clare.polarbearcache.metrics.CacheStats;
 import pers.clare.polarbearcache.proccessor.CacheAliveConfig;
 import pers.clare.polarbearcache.proccessor.CacheAnnotationFactory;
 import pers.clare.polarbearcache.support.CacheDependency;
@@ -54,6 +56,25 @@ public class BasicCacheManager implements
 
     @Nullable
     private final PolarBearCacheEventService eventService;
+
+    private final CacheMetricsProvider metricsProvider = new CacheMetricsProvider() {
+        @Override
+        public CacheStats getStats(String cacheName) {
+            PolarBearCache cache = cacheMap.get(cacheName);
+            CacheStats stats = cache == null ? null : cache.getStats();
+            return stats != null ? stats : new CacheStats(cacheName, 0, 0, 0, 0, 0);
+        }
+
+        @Override
+        public Map<String, CacheStats> getAllStats() {
+            Map<String, CacheStats> snapshots = new HashMap<>();
+            cacheMap.forEach((name, cache) -> {
+                CacheStats stats = cache.getStats();
+                if (stats != null) snapshots.put(name, stats);
+            });
+            return Collections.unmodifiableMap(snapshots);
+        }
+    };
 
     private final ScheduledExecutorService executor = Executors.newScheduledThreadPool(1);
     private volatile long invalidationVersion;
@@ -115,6 +136,11 @@ public class BasicCacheManager implements
             extension = config.isExtension();
         }
         return new TransactionCache(this, name, effectiveTime, extension);
+    }
+
+    @Override
+    public CacheMetricsProvider getMetricsProvider() {
+        return metricsProvider;
     }
 
     @Override

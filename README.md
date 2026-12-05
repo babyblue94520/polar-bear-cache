@@ -103,6 +103,85 @@ The manager creates `TransactionCache`, which extends `BasicCache`. When Spring 
 
 The `get(key, Callable)` method used by `@Cacheable(sync = true)` loads atomically and caches immediately. A rollback does not undo that cached value. Callers must avoid caching uncommitted data; this library does not provide transaction isolation.
 
+## Cache metrics
+
+The `2.1.0-RELEASE` build exposes per-cache statistics for each application instance. Inject `PolarBearCacheManager` to read snapshots through `CacheMetricsProvider`.
+
+```java
+CacheMetricsProvider metrics = cacheManager.getMetricsProvider();
+if (metrics != null) {
+    CacheStats userStats = metrics.getStats("User");
+    Map<String, CacheStats> allStats = metrics.getAllStats();
+}
+```
+
+`CacheMetricsProvider` and `CacheStats` are in `pers.clare.polarbearcache.metrics`. `getStats(name)` returns zero counts for an unknown cache or a cache without metrics. `getAllStats()` lists the caches already created that collect metrics. A custom manager without metrics can return `null` from `getMetricsProvider()`.
+
+| `CacheStats` accessor | Meaning |
+| --- | --- |
+| `getHitCount()`, `getMissCount()` | Reads with or without a valid cached entry. A failed loader still counts as a miss. |
+| `getPutCount()` | Writes through `put` and successful insertions through `putIfAbsent`. |
+| `getEvictCount()` | Entries successfully removed by key or regex eviction. Reloads, whole-cache clears, and TTL expiration are excluded. |
+| `getClearCount()` | Whole-cache clear operations. |
+| `getRequestCount()`, `getHitRate()`, `getMissRate()` | Hits plus misses, and the respective fractions of that total. Both rates are `0.0` before the first read. |
+
+### Exporting to Prometheus with Spring Boot Actuator
+
+The application configures Micrometer and Prometheus. In a Spring Boot web application, add these dependencies using the application's Spring Boot dependency management. [Spring Boot 2.7 Actuator and Prometheus](https://docs.spring.io/spring-boot/docs/2.7.18/reference/html/actuator.html#actuator.metrics.export.prometheus)
+
+```xml
+<dependency>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-actuator</artifactId>
+</dependency>
+<dependency>
+    <groupId>io.micrometer</groupId>
+    <artifactId>micrometer-registry-prometheus</artifactId>
+</dependency>
+```
+
+Add this configuration class to the application's component scan. Replace `User` with your cache name. Each `FunctionCounter` reads a fresh snapshot when sampled, so a cache created after startup begins contributing as soon as it is used. [Micrometer function counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html#_function_tracking_counters)
+
+```java
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.binder.MeterBinder;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import pers.clare.polarbearcache.PolarBearCacheManager;
+import pers.clare.polarbearcache.metrics.CacheMetricsProvider;
+
+@Configuration(proxyBeanMethods = false)
+public class PolarBearMetricsConfiguration {
+    @Bean
+    public MeterBinder polarBearCacheMetrics(PolarBearCacheManager cacheManager) {
+        return registry -> {
+            CacheMetricsProvider metrics = cacheManager.getMetricsProvider();
+            if (metrics == null) {
+                return;
+            }
+
+            String cache = "User";
+            FunctionCounter.builder("polarbear.cache.requests", metrics, p -> p.getStats(cache).getHitCount())
+                    .tags("cache", cache, "result", "hit")
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.requests", metrics, p -> p.getStats(cache).getMissCount())
+                    .tags("cache", cache, "result", "miss")
+                    .register(registry);
+        };
+    }
+}
+```
+
+For dynamically named caches, use `getAllStats().keySet()` to discover cache names and register each name once. For multiple managers, add a tag such as `cache.manager` with a distinct value per manager.
+
+Expose the endpoint in `application.properties`:
+
+```properties
+management.endpoints.web.exposure.include=health,prometheus
+```
+
+Exercise the `User` cache and check `/actuator/prometheus` for `polarbear_cache_requests_total` with `result="hit"` and `result="miss"`. Configure Prometheus to scrape `/actuator/prometheus` on the application's management host and port.
+
 ## Events across service instances
 
 Provide a `PolarBearCacheEventService` bean to enable events for the default manager. The application implements the connection, subscription, retry, and shutdown lifecycle for Redis Pub/Sub or another messaging system. This project does not include a Redis client.

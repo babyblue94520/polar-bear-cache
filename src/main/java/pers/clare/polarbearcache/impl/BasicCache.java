@@ -4,6 +4,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.Cache;
 import pers.clare.polarbearcache.PolarBearCache;
+import pers.clare.polarbearcache.metrics.CacheMetricsCollector;
+import pers.clare.polarbearcache.metrics.CacheStats;
 import pers.clare.polarbearcache.support.CacheKeyUtil;
 
 import java.util.Collections;
@@ -23,6 +25,7 @@ public class BasicCache implements PolarBearCache {
     protected final String name;
     protected final long effectiveTime;
     protected final boolean extension;
+    protected final CacheMetricsCollector metrics;
 
     protected BasicCache(
             BasicCacheManager manager
@@ -45,6 +48,12 @@ public class BasicCache implements PolarBearCache {
         this.manager = manager;
         this.effectiveTime = effectiveTime;
         this.extension = extension;
+        this.metrics = new CacheMetricsCollector(name);
+    }
+
+    @Override
+    public CacheStats getStats() {
+        return metrics.toSnapshot();
     }
 
     @Override
@@ -84,11 +93,16 @@ public class BasicCache implements PolarBearCache {
         String strKey = String.valueOf(key);
         if (!manager.isCacheable()) {
             store.remove(strKey);
+            metrics.recordMiss();
             return loadValue(key, valueLoader);
         }
         return (T) store.compute(strKey, (k, current) -> {
             BasicCacheValueWrapper value = getValidValue(current);
-            if (value != null) return value;
+            if (value != null) {
+                metrics.recordHit();
+                return value;
+            }
+            metrics.recordMiss();
             return createValueWrapper(loadValue(key, valueLoader));
         }).get();
     }
@@ -98,9 +112,16 @@ public class BasicCache implements PolarBearCache {
         String strKey = String.valueOf(key);
         if (!manager.isCacheable()) {
             store.remove(strKey);
+            metrics.recordMiss();
             return null;
         }
-        return getValidValue(strKey);
+        BasicCacheValueWrapper val = getValidValue(strKey);
+        if (val != null) {
+            metrics.recordHit();
+        } else {
+            metrics.recordMiss();
+        }
+        return val;
     }
 
     private BasicCacheValueWrapper getValidValue(String key) {
@@ -138,6 +159,7 @@ public class BasicCache implements PolarBearCache {
         if (!manager.isCacheable()) return;
         ConcurrentMap<String, Cache.ValueWrapper> targetStore = store;
         targetStore.put(strKey, createValueWrapper(value));
+        metrics.recordPut();
     }
 
     @Override
@@ -161,7 +183,11 @@ public class BasicCache implements PolarBearCache {
             }
             return createValueWrapper(value);
         });
-        return existing.get();
+        Cache.ValueWrapper prev = existing.get();
+        if (prev == null) {
+            metrics.recordPut();
+        }
+        return prev;
     }
 
 
@@ -211,27 +237,28 @@ public class BasicCache implements PolarBearCache {
         ConcurrentMap<String, Cache.ValueWrapper> targetStore = store;
         Pattern pattern = CacheKeyUtil.getPattern(key);
         if (pattern == null) {
-            remove(targetStore, key);
-        }else{
-            for (Object k : targetStore.keySet()) {
-                String keyStr = k.toString();
-                if (pattern.matcher(keyStr).find()) {
-                    remove(targetStore, keyStr);
-                }
-            }
-        }
-    }
-
-    private void remove(ConcurrentMap<String, Cache.ValueWrapper> targetStore, String key) {
-        BiFunction<String, Object, Object> evictHandler = manager.getEvictHandler(name);
-        if (evictHandler == null) {
-            targetStore.remove(key);
+            if (remove(targetStore, key)) metrics.recordEvict();
             return;
         }
-        reload(targetStore, key, targetStore.get(key), evictHandler);
+
+        long removed = 0;
+        for (String candidate : targetStore.keySet()) {
+            if (pattern.matcher(candidate).find() && remove(targetStore, candidate)) {
+                removed++;
+            }
+        }
+        metrics.recordEvict(removed);
     }
 
-    private void reload(
+    private boolean remove(ConcurrentMap<String, Cache.ValueWrapper> targetStore, String key) {
+        BiFunction<String, Object, Object> evictHandler = manager.getEvictHandler(name);
+        if (evictHandler == null) {
+            return targetStore.remove(key) != null;
+        }
+        return reload(targetStore, key, targetStore.get(key), evictHandler);
+    }
+
+    private boolean reload(
             ConcurrentMap<String, Cache.ValueWrapper> targetStore, String key,
             Cache.ValueWrapper expected, BiFunction<String, Object, Object> handler
     ) {
@@ -244,12 +271,14 @@ public class BasicCache implements PolarBearCache {
         }
         // Apply only to the observed entry in the original storage generation.
         if (replacement == null) {
-            if (expected != null) targetStore.remove(key, expected);
-        } else if (expected == null) {
+            return expected != null && targetStore.remove(key, expected);
+        }
+        if (expected == null) {
             targetStore.putIfAbsent(key, replacement);
         } else {
             targetStore.replace(key, expected, replacement);
         }
+        return false;
     }
 
     @Override
@@ -272,6 +301,7 @@ public class BasicCache implements PolarBearCache {
             targetStore.forEach((key, expected) -> reload(targetStore, key, expected, evictHandler));
         }
         manager.dispatchClear(name);
+        metrics.recordClear();
         log.debug("clear name:{}", name);
     }
 
