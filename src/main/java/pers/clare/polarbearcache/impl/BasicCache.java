@@ -68,6 +68,7 @@ public class BasicCache implements PolarBearCache {
 
     void discardStorage() {
         store = new ConcurrentHashMap<>();
+        metrics.recordRecoveryClear();
     }
 
     @Override
@@ -93,7 +94,7 @@ public class BasicCache implements PolarBearCache {
         String strKey = String.valueOf(key);
         if (!manager.isCacheable()) {
             store.remove(strKey);
-            metrics.recordMiss();
+            metrics.recordBypass();
             return loadValue(key, valueLoader);
         }
         return (T) store.compute(strKey, (k, current) -> {
@@ -103,7 +104,9 @@ public class BasicCache implements PolarBearCache {
                 return value;
             }
             metrics.recordMiss();
-            return createValueWrapper(loadValue(key, valueLoader));
+            Cache.ValueWrapper replacement = createValueWrapper(loadValue(key, valueLoader));
+            recordExpiredValue(current);
+            return replacement;
         }).get();
     }
 
@@ -112,7 +115,7 @@ public class BasicCache implements PolarBearCache {
         String strKey = String.valueOf(key);
         if (!manager.isCacheable()) {
             store.remove(strKey);
-            metrics.recordMiss();
+            metrics.recordBypass();
             return null;
         }
         BasicCacheValueWrapper val = getValidValue(strKey);
@@ -128,6 +131,7 @@ public class BasicCache implements PolarBearCache {
         AtomicReference<BasicCacheValueWrapper> result = new AtomicReference<>();
         store.computeIfPresent(key, (k, current) -> {
             BasicCacheValueWrapper value = getValidValue(current);
+            if (value == null) recordExpiredValue(current);
             result.set(value);
             return value;
         });
@@ -143,6 +147,10 @@ public class BasicCache implements PolarBearCache {
         if (value.getValidTime() <= now) return null;
         if (extension) value.setValidTime(now + effectiveTime);
         return value;
+    }
+
+    private void recordExpiredValue(Cache.ValueWrapper rejectedValue) {
+        if (rejectedValue instanceof BasicCacheValueWrapper) metrics.recordExpiration();
     }
 
     private <T> T loadValue(Object key, Callable<T> valueLoader) {
@@ -181,7 +189,9 @@ public class BasicCache implements PolarBearCache {
                 existing.set(valid);
                 return valid;
             }
-            return createValueWrapper(value);
+            Cache.ValueWrapper replacement = createValueWrapper(value);
+            recordExpiredValue(wrapper);
+            return replacement;
         });
         Cache.ValueWrapper prev = existing.get();
         if (prev == null) {
@@ -205,14 +215,17 @@ public class BasicCache implements PolarBearCache {
     @Override
     public void expire(long now) {
         if (effectiveTime == 0) return;
-        if (store.isEmpty()) return;
-        long oldSize = store.size();
+        ConcurrentMap<String, Cache.ValueWrapper> targetStore = store;
+        if (targetStore.isEmpty()) return;
+        long oldSize = targetStore.size();
         long t = System.currentTimeMillis();
-        store.forEach((key, ignored) -> store.computeIfPresent(key, (k, current) -> {
+        targetStore.forEach((key, ignored) -> targetStore.computeIfPresent(key, (k, current) -> {
             if (!(current instanceof BasicCacheValueWrapper)) return null;
-            return ((BasicCacheValueWrapper) current).getValidTime() <= now ? null : current;
+            if (((BasicCacheValueWrapper) current).getValidTime() > now) return current;
+            metrics.recordExpiration();
+            return null;
         }));
-        log.debug("{} > {} expire {}ms", oldSize, store.size(), System.currentTimeMillis() - t);
+        log.debug("{} > {} expire {}ms", oldSize, targetStore.size(), System.currentTimeMillis() - t);
     }
 
     @Override
@@ -237,7 +250,7 @@ public class BasicCache implements PolarBearCache {
         ConcurrentMap<String, Cache.ValueWrapper> targetStore = store;
         Pattern pattern = CacheKeyUtil.getPattern(key);
         if (pattern == null) {
-            if (remove(targetStore, key)) metrics.recordEvict();
+            if (remove(targetStore, key)) metrics.recordKeyEvict();
             return;
         }
 
@@ -247,7 +260,7 @@ public class BasicCache implements PolarBearCache {
                 removed++;
             }
         }
-        metrics.recordEvict(removed);
+        metrics.recordRegexEvict(removed);
     }
 
     private boolean remove(ConcurrentMap<String, Cache.ValueWrapper> targetStore, String key) {

@@ -11,6 +11,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import pers.clare.polarbearcache.*;
 import pers.clare.polarbearcache.event.EventDataCodec;
+import pers.clare.polarbearcache.metrics.CacheAvailability;
 import pers.clare.polarbearcache.metrics.CacheMetricsProvider;
 import pers.clare.polarbearcache.metrics.CacheStats;
 import pers.clare.polarbearcache.proccessor.CacheAliveConfig;
@@ -58,6 +59,17 @@ public class BasicCacheManager implements
     private final PolarBearCacheEventService eventService;
 
     private final CacheMetricsProvider metricsProvider = new CacheMetricsProvider() {
+        @Override
+        public CacheAvailability getAvailability() {
+            if (eventService == null) return CacheAvailability.AVAILABLE;
+            if (!eventService.isAvailable()) return CacheAvailability.EVENT_SERVICE_UNAVAILABLE;
+            if (recoveryActive.get()) return CacheAvailability.RECOVERING;
+            if (eventService.getInvalidationVersion() != invalidationVersion) {
+                return CacheAvailability.RECOVERY_REQUIRED;
+            }
+            return CacheAvailability.AVAILABLE;
+        }
+
         @Override
         public CacheStats getStats(String cacheName) {
             PolarBearCache cache = cacheMap.get(cacheName);

@@ -3,9 +3,11 @@ package pers.clare.polarbearcache.metrics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.cache.Cache;
+import org.springframework.cache.annotation.Cacheable;
 import pers.clare.polarbearcache.PolarBearCache;
 import pers.clare.polarbearcache.PolarBearCacheManager;
 import pers.clare.polarbearcache.PolarBearCacheProperties;
+import pers.clare.polarbearcache.annotation.CacheAlive;
 import pers.clare.polarbearcache.impl.BasicCacheManager;
 import pers.clare.polarbearcache.impl.CacheDependenciesImpl;
 import pers.clare.polarbearcache.proccessor.CacheAnnotationFactory;
@@ -35,6 +37,7 @@ public class CacheMetricsTest {
     void testHitsAndMisses() {
         Cache cache = cacheManager.getCache("test_cache");
         assertNotNull(cache);
+        assertEquals(CacheAvailability.AVAILABLE, metricsProvider.getAvailability());
 
         // 1. Initial: miss
         Cache.ValueWrapper val1 = cache.get("k1");
@@ -144,7 +147,44 @@ public class CacheMetricsTest {
         CacheStats stats = metricsProvider.getStats("evict_cache");
         assertEquals(1, stats.getClearCount());
         assertEquals(3, stats.getEvictCount());
+        assertEquals(1, stats.getKeyEvictCount());
+        assertEquals(2, stats.getRegexEvictCount());
+        assertEquals(0, stats.getExpiredCount());
         assertNull(cache.get("dept:1"));
+    }
+
+    @Test
+    void testCacheAliveExpirationCountsEntriesOnce() {
+        CacheAnnotationFactory factory = new CacheAnnotationFactory();
+        factory.postProcessBeforeInitialization(new ExpiringService(), "service");
+        BasicCacheManager manager = new BasicCacheManager(factory,
+                new PolarBearCacheProperties(), new CacheDependenciesImpl(), null);
+        try {
+            PolarBearCache cache = (PolarBearCache) manager.getCache("expiring");
+            cache.put("a", "one");
+            cache.put("b", "two");
+            cache.expire(0);
+            assertEquals(0, cache.getStats().getExpiredCount());
+
+            cache.expire(Long.MAX_VALUE);
+            cache.expire(Long.MAX_VALUE);
+            assertNull(cache.get("a"));
+            assertNull(cache.get("b"));
+            CacheStats stats = manager.getMetricsProvider().getStats("expiring");
+            assertEquals(2, stats.getExpiredCount());
+            assertEquals(0, stats.getEvictCount());
+            assertEquals(0, stats.getClearCount());
+        } finally {
+            manager.destroy();
+        }
+    }
+
+    static class ExpiringService {
+        @Cacheable("expiring")
+        @CacheAlive("1m")
+        public String find(String key) {
+            return key;
+        }
     }
 
     @Test

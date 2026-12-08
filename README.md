@@ -105,24 +105,31 @@ The `get(key, Callable)` method used by `@Cacheable(sync = true)` loads atomical
 
 ## Cache metrics
 
-The `2.1.0-RELEASE` build exposes per-cache statistics for each application instance. Inject `PolarBearCacheManager` to read snapshots through `CacheMetricsProvider`.
+Polar Bear Cache exposes per-cache statistics and manager readiness for each application instance. Inject `PolarBearCacheManager` to access `CacheMetricsProvider`.
 
 ```java
 CacheMetricsProvider metrics = cacheManager.getMetricsProvider();
 if (metrics != null) {
+    CacheAvailability availability = metrics.getAvailability();
     CacheStats userStats = metrics.getStats("User");
     Map<String, CacheStats> allStats = metrics.getAllStats();
 }
 ```
 
-`CacheMetricsProvider` and `CacheStats` are in `pers.clare.polarbearcache.metrics`. `getStats(name)` returns zero counts for an unknown cache or a cache without metrics. `getAllStats()` lists the caches already created that collect metrics. A custom manager without metrics can return `null` from `getMetricsProvider()`.
+`CacheMetricsProvider`, `CacheAvailability`, and `CacheStats` are in `pers.clare.polarbearcache.metrics`. `getStats(name)` returns zero counts for an unknown cache or a cache without metrics. `getAllStats()` lists the caches already created that collect metrics. A custom manager without metrics can return `null` from `getMetricsProvider()`.
+
+`getAvailability()` samples readiness without starting recovery. A manager serving cached data, including a local-only manager, reports `AVAILABLE`. An event-backed manager can also report `EVENT_SERVICE_UNAVAILABLE`, `RECOVERY_REQUIRED` when it detects a version mismatch, or `RECOVERING` while it discards stale storage. Custom providers default to `UNKNOWN`.
 
 | `CacheStats` accessor | Meaning |
 | --- | --- |
 | `getHitCount()`, `getMissCount()` | Reads with or without a valid cached entry. A failed loader still counts as a miss. |
+| `getBypassCount()` | Reads that bypassed the cache while it was unavailable. These reads are included in `getMissCount()`. |
 | `getPutCount()` | Writes through `put` and successful insertions through `putIfAbsent`. |
-| `getEvictCount()` | Entries successfully removed by key or regex eviction. Reloads, whole-cache clears, and TTL expiration are excluded. |
+| `getEvictCount()` | Total entries successfully removed by key or regex eviction. |
+| `getKeyEvictCount()`, `getRegexEvictCount()` | Entries removed by each kind of eviction. A successful reload keeps the entry and adds zero. |
+| `getExpiredCount()` | Entries removed or replaced after the TTL from `@CacheAlive` or `polar-bear-cache.duration` expires. Counted when TTL handling processes the entry during a cache operation or a background sweep. |
 | `getClearCount()` | Whole-cache clear operations. |
+| `getRecoveryClearCount()` | Times this cache's storage was discarded during recovery, including retries and discards of empty storage. This has its own count alongside `getClearCount()`. |
 | `getRequestCount()`, `getHitRate()`, `getMissRate()` | Hits plus misses, and the respective fractions of that total. Both rates are `0.0` before the first read. |
 
 ### Exporting to Prometheus with Spring Boot Actuator
@@ -144,10 +151,12 @@ Add this configuration class to the application's component scan. Replace `User`
 
 ```java
 import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.binder.MeterBinder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import pers.clare.polarbearcache.PolarBearCacheManager;
+import pers.clare.polarbearcache.metrics.CacheAvailability;
 import pers.clare.polarbearcache.metrics.CacheMetricsProvider;
 
 @Configuration(proxyBeanMethods = false)
@@ -160,12 +169,27 @@ public class PolarBearMetricsConfiguration {
                 return;
             }
 
+            Gauge.builder("polarbear.cache.available", metrics, p -> {
+                CacheAvailability availability = p.getAvailability();
+                if (availability == CacheAvailability.UNKNOWN) return Double.NaN;
+                return availability == CacheAvailability.AVAILABLE ? 1 : 0;
+            }).register(registry);
+
             String cache = "User";
             FunctionCounter.builder("polarbear.cache.requests", metrics, p -> p.getStats(cache).getHitCount())
                     .tags("cache", cache, "result", "hit")
                     .register(registry);
             FunctionCounter.builder("polarbear.cache.requests", metrics, p -> p.getStats(cache).getMissCount())
                     .tags("cache", cache, "result", "miss")
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getKeyEvictCount())
+                    .tags("cache", cache, "cause", "key")
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getRegexEvictCount())
+                    .tags("cache", cache, "cause", "regex")
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getExpiredCount())
+                    .tags("cache", cache, "cause", "ttl")
                     .register(registry);
         };
     }
@@ -180,7 +204,7 @@ Expose the endpoint in `application.properties`:
 management.endpoints.web.exposure.include=health,prometheus
 ```
 
-Exercise the `User` cache and check `/actuator/prometheus` for `polarbear_cache_requests_total` with `result="hit"` and `result="miss"`. Configure Prometheus to scrape `/actuator/prometheus` on the application's management host and port.
+Exercise the `User` cache and check `/actuator/prometheus` for `polarbear_cache_requests_total`, `polarbear_cache_entries_removed_total`, and the manager-level gauge `polarbear_cache_available`. Configure Prometheus to scrape `/actuator/prometheus` on the application's management host and port.
 
 ## Events across service instances
 

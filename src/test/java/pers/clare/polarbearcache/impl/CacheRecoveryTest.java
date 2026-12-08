@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import pers.clare.polarbearcache.PolarBearCache;
 import pers.clare.polarbearcache.PolarBearCacheEventService;
 import pers.clare.polarbearcache.PolarBearCacheProperties;
+import pers.clare.polarbearcache.metrics.CacheAvailability;
+import pers.clare.polarbearcache.metrics.CacheMetricsProvider;
 import pers.clare.polarbearcache.proccessor.CacheAnnotationFactory;
 
 import java.util.concurrent.*;
@@ -44,15 +46,21 @@ class CacheRecoveryTest {
             }
         };
         manager.cacheMap.put("cache", cache);
+        CacheMetricsProvider metrics = manager.getMetricsProvider();
         try {
+            assertEquals(CacheAvailability.AVAILABLE, metrics.getAvailability());
             cache.put("key", "old");
             when(service.getInvalidationVersion()).thenReturn(1L);
+            assertEquals(CacheAvailability.RECOVERY_REQUIRED, metrics.getAvailability());
+            assertEquals(0, metrics.getStats("cache").getRecoveryClearCount());
             Future<Boolean> recovery = executor.submit(manager::isCacheable);
             assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertEquals(CacheAvailability.RECOVERING, metrics.getAvailability());
             assertFalse(executor.submit(manager::isCacheable).get(2, TimeUnit.SECONDS));
             if (interruptRecovery) {
                 when(service.isAvailable()).thenReturn(false);
                 when(service.getInvalidationVersion()).thenReturn(2L);
+                assertEquals(CacheAvailability.EVENT_SERVICE_UNAVAILABLE, metrics.getAvailability());
                 assertFalse(manager.isCacheable());
                 when(service.isAvailable()).thenReturn(true);
                 assertFalse(executor.submit(manager::isCacheable).get(2, TimeUnit.SECONDS));
@@ -60,10 +68,31 @@ class CacheRecoveryTest {
             release.countDown();
             assertEquals(!interruptRecovery, recovery.get(5, TimeUnit.SECONDS));
             assertTrue(manager.isCacheable());
+            assertEquals(CacheAvailability.AVAILABLE, metrics.getAvailability());
+            assertEquals(interruptRecovery ? 2 : 1, metrics.getStats("cache").getRecoveryClearCount());
+            assertEquals(0, metrics.getStats("cache").getClearCount());
             assertNull(cache.get("key"));
         } finally {
             release.countDown();
             executor.shutdownNow();
+            manager.destroy();
+        }
+    }
+
+    @Test
+    void countsReadsThatBypassUnavailableEventService() {
+        PolarBearCacheEventService service = mock(PolarBearCacheEventService.class);
+        BasicCacheManager manager = new BasicCacheManager(
+                new CacheAnnotationFactory(), new PolarBearCacheProperties(), null, service);
+        try {
+            PolarBearCache cache = (PolarBearCache) manager.getCache("cache");
+            assertEquals(CacheAvailability.EVENT_SERVICE_UNAVAILABLE, manager.getMetricsProvider().getAvailability());
+            assertNull(cache.get("key"));
+            assertEquals("loaded", cache.get("key", () -> "loaded"));
+            assertEquals(2, cache.getStats().getBypassCount());
+            assertEquals(2, cache.getStats().getMissCount());
+            assertEquals(0, cache.getStats().getExpiredCount());
+        } finally {
             manager.destroy();
         }
     }

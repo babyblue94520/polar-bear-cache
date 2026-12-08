@@ -105,24 +105,31 @@ Manager 建立繼承 `BasicCache` 的 `TransactionCache`。當 Spring transactio
 
 ## 快取指標
 
-`2.1.0-RELEASE` 提供各應用程式實例的個別快取統計。注入 `PolarBearCacheManager`，即可透過 `CacheMetricsProvider` 讀取統計快照。
+Polar Bear Cache 提供各應用程式實例的快取統計與 manager 可用狀態。注入 `PolarBearCacheManager`，即可取得 `CacheMetricsProvider`。
 
 ```java
 CacheMetricsProvider metrics = cacheManager.getMetricsProvider();
 if (metrics != null) {
+    CacheAvailability availability = metrics.getAvailability();
     CacheStats userStats = metrics.getStats("User");
     Map<String, CacheStats> allStats = metrics.getAllStats();
 }
 ```
 
-`CacheMetricsProvider` 和 `CacheStats` 位於 `pers.clare.polarbearcache.metrics`。`getStats(name)` 對未知名稱或未收集統計的快取回傳全為零的快照。`getAllStats()` 列出已建立且有收集統計的快取。未提供指標的自訂 manager 可以從 `getMetricsProvider()` 回傳 `null`。
+`CacheMetricsProvider`、`CacheAvailability` 和 `CacheStats` 位於 `pers.clare.polarbearcache.metrics`。`getStats(name)` 對未知名稱或未收集統計的快取回傳全為零的快照。`getAllStats()` 列出已建立且有收集統計的快取。未提供指標的自訂 manager 可以從 `getMetricsProvider()` 回傳 `null`。
+
+`getAvailability()` 可觀測狀態，不會觸發恢復。可使用快取時回傳 `AVAILABLE`，僅使用本地快取的 manager 也適用。啟用事件服務時，可能回傳 `EVENT_SERVICE_UNAVAILABLE`、版本不一致時的 `RECOVERY_REQUIRED`，或正在丟棄舊資料時的 `RECOVERING`。自訂 provider 預設回傳 `UNKNOWN`。
 
 | `CacheStats` 方法 | 計數語意 |
 | --- | --- |
 | `getHitCount()`、`getMissCount()` | 讀取時有無有效快取項目。Loader 失敗仍計為一次 miss。 |
+| `getBypassCount()` | 快取不可用時略過快取的讀取次數。這些讀取也包含在 `getMissCount()`。 |
 | `getPutCount()` | 透過 `put` 寫入及透過 `putIfAbsent` 成功新增的次數。 |
-| `getEvictCount()` | 單鍵或 regex eviction 成功移除的項目數。Reload、整批 clear 和 TTL 到期不計入。 |
+| `getEvictCount()` | 單鍵與 regex eviction 成功移除的總項目數。 |
+| `getKeyEvictCount()`、`getRegexEvictCount()` | 兩種 eviction 各自移除的項目數。成功 reload 會保留項目，移除計數增加 0。 |
+| `getExpiredCount()` | 依 `@CacheAlive` 或 `polar-bear-cache.duration` 設定到期、且實際移除或替換的項目數。執行快取操作或背景清理時處理到期項目才計數。 |
 | `getClearCount()` | 整批清除快取的次數。 |
+| `getRecoveryClearCount()` | 恢復時丟棄該快取儲存的次數，包含重試或丟棄空的儲存。此值獨立於 `getClearCount()`。 |
 | `getRequestCount()`、`getHitRate()`、`getMissRate()` | Hit 與 miss 的總和，以及各自占總讀取數的比例。首次讀取前，兩個比例都是 `0.0`。 |
 
 ### 透過 Spring Boot Actuator 匯出到 Prometheus
@@ -144,10 +151,12 @@ Micrometer 與 Prometheus 由應用程式設定。在 Spring Boot Web 應用程�
 
 ```java
 import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.binder.MeterBinder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import pers.clare.polarbearcache.PolarBearCacheManager;
+import pers.clare.polarbearcache.metrics.CacheAvailability;
 import pers.clare.polarbearcache.metrics.CacheMetricsProvider;
 
 @Configuration(proxyBeanMethods = false)
@@ -160,12 +169,27 @@ public class PolarBearMetricsConfiguration {
                 return;
             }
 
+            Gauge.builder("polarbear.cache.available", metrics, p -> {
+                CacheAvailability availability = p.getAvailability();
+                if (availability == CacheAvailability.UNKNOWN) return Double.NaN;
+                return availability == CacheAvailability.AVAILABLE ? 1 : 0;
+            }).register(registry);
+
             String cache = "User";
             FunctionCounter.builder("polarbear.cache.requests", metrics, p -> p.getStats(cache).getHitCount())
                     .tags("cache", cache, "result", "hit")
                     .register(registry);
             FunctionCounter.builder("polarbear.cache.requests", metrics, p -> p.getStats(cache).getMissCount())
                     .tags("cache", cache, "result", "miss")
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getKeyEvictCount())
+                    .tags("cache", cache, "cause", "key")
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getRegexEvictCount())
+                    .tags("cache", cache, "cause", "regex")
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getExpiredCount())
+                    .tags("cache", cache, "cause", "ttl")
                     .register(registry);
         };
     }
@@ -180,7 +204,7 @@ public class PolarBearMetricsConfiguration {
 management.endpoints.web.exposure.include=health,prometheus
 ```
 
-操作 `User` 快取後，到 `/actuator/prometheus` 確認 `polarbear_cache_requests_total` 包含 `result="hit"` 和 `result="miss"`。將 Prometheus 指向應用程式的管理主機及連接埠，並設定抓取路徑為 `/actuator/prometheus`。
+操作 `User` 快取後，到 `/actuator/prometheus` 確認 `polarbear_cache_requests_total`、`polarbear_cache_entries_removed_total` 和 manager 層級的 `polarbear_cache_available` gauge。將 Prometheus 指向應用程式的管理主機及連接埠，並設定抓取路徑為 `/actuator/prometheus`。
 
 ## 多服務事件整合
 

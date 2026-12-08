@@ -5,6 +5,13 @@ import java.util.Map;
 public interface CacheMetricsProvider {
 
     /**
+     * Observes manager readiness without starting cache recovery.
+     */
+    default CacheAvailability getAvailability() {
+        return CacheAvailability.UNKNOWN;
+    }
+
+    /**
      * Returns the statistics snapshot for a cache. Unknown caches and caches without
      * metrics return a snapshot with zero counts.
      */

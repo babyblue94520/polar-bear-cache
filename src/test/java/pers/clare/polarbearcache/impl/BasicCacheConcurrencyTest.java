@@ -44,6 +44,7 @@ class BasicCacheConcurrencyTest {
             assertNull(read.get(5, TimeUnit.SECONDS));
             write.get(5, TimeUnit.SECONDS);
             assertEquals("fresh", cache.get("key").get());
+            assertEquals(1, cache.getStats().getExpiredCount());
         } finally {
             executor.shutdownNow();
         }
