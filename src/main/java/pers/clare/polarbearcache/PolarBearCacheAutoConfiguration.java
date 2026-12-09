@@ -2,7 +2,7 @@ package pers.clare.polarbearcache;
 
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.AutoConfigureBefore;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.cache.CacheAutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -15,8 +15,8 @@ import pers.clare.polarbearcache.impl.BasicCacheManager;
 import pers.clare.polarbearcache.impl.CacheDependenciesImpl;
 import pers.clare.polarbearcache.proccessor.CacheAnnotationFactory;
 
+@AutoConfiguration(before = CacheAutoConfiguration.class)
 @ConditionalOnBean(PolarBearCacheConfiguration.class)
-@AutoConfigureBefore(CacheAutoConfiguration.class)
 public class PolarBearCacheAutoConfiguration {
 
     @Bean
