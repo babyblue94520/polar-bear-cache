@@ -8,13 +8,15 @@
 
 ## 快速開始
 
-目前原始碼以 Java 11 編譯，POM 使用 Spring Boot 2.7.18 與 Spring Framework 5.3.39 作為相容基準。此版本包含可公開取得的依賴安全更新，但仍有 Spring 5／Boot 2 的已知漏洞。使用端若透過自己的 BOM 管理依賴，須另外確認最終解析版本。
+此版本需要 Java 17 以上，以 Spring Boot 3.5.16 與 Spring Framework 6.2.19 為基準。Spring Boot 3.5.16 是 Spring Boot 3 最後一個開源版本。 [Spring Boot 3.5.16 發行公告](https://spring.io/blog/2026/06/25/spring-boot-3-5-16-available-now/)
+
+在此專案執行 `mvn install`，將開發版安裝到本機 Maven 儲存庫，再於應用程式加入此依賴。
 
 ```xml
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>polar-bear-cache</artifactId>
-    <version>1.2.3-RELEASE</version>
+    <version>3.0.0-RELEASE</version>
 </dependency>
 ```
 
@@ -72,6 +74,8 @@ public void deleteAll() {
 接收端只執行本地失效處理，不再次發送通知。若註冊 reload handler，失效處理可改為重新載入資料，詳見下方說明。
 
 Cache operation 使用 Spring 的 annotation 解析，包含 interface、組合註解、`@AliasFor`、`@Caching` 及 `@CacheConfig` 預設值。`@CachePut` 通知依 operation 的 `cacheManager`、`cacheResolver`、`keyGenerator`、`condition` 與 `unless` 處理。
+
+快取運算式若以 `#id` 等名稱引用方法參數，請在編譯應用程式時啟用 `-parameters`。`#p0` 等位置參照不受此編譯設定影響。內建的 `BasicCache` 支援同步快取方法。
 
 ### 存活時間與延長
 
@@ -134,7 +138,7 @@ if (metrics != null) {
 
 ### 透過 Spring Boot Actuator 匯出到 Prometheus
 
-Micrometer 與 Prometheus 由應用程式設定。在 Spring Boot Web 應用程式加入以下依賴，版本由應用程式的 Spring Boot 依賴管理提供。 [Spring Boot 2.7 Actuator 與 Prometheus](https://docs.spring.io/spring-boot/docs/2.7.18/reference/html/actuator.html#actuator.metrics.export.prometheus)
+Micrometer 與 Prometheus 由應用程式設定。在 Spring Boot Web 應用程式加入以下依賴，版本由應用程式的 Spring Boot 依賴管理提供。 [Spring Boot 3.5 Actuator 與 Prometheus](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html#actuator.metrics.export.prometheus)
 
 ```xml
 <dependency>
@@ -536,6 +540,6 @@ mvn test
 mvn package
 ```
 
-`mvn package` 包含測試。使用 JDK 11 或更新版本執行建置，編譯目標為 Java 11。
+`mvn package` 包含測試。建置需要 JDK 17 與 Maven 3.6.3 以上版本，編譯目標為 Java 17。
 
 授權：GPL-3.0，詳見 [LICENSE](LICENSE)。

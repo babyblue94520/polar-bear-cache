@@ -8,13 +8,15 @@ Best suited for data that is read frequently, changes less often, and can tolera
 
 ## Quick start
 
-The source targets Java 11, with Spring Boot 2.7.18 and Spring Framework 5.3.39 as the compatibility baseline in the POM. This version includes publicly available dependency security updates, but known Spring 5 / Boot 2 vulnerabilities remain. Applications that manage dependencies through their own BOM must verify the resolved versions.
+This version requires Java 17 or later and targets Spring Boot 3.5.16 with Spring Framework 6.2.19. Spring Boot 3.5.16 is the final open-source release of Spring Boot 3. [Spring Boot 3.5.16 release announcement](https://spring.io/blog/2026/06/25/spring-boot-3-5-16-available-now/)
+
+Run `mvn install` from this checkout to install the development version into your local Maven repository, then add the dependency to your application.
 
 ```xml
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>polar-bear-cache</artifactId>
-    <version>1.2.3-RELEASE</version>
+    <version>3.0.0-RELEASE</version>
 </dependency>
 ```
 
@@ -72,6 +74,8 @@ public void deleteAll() {
 Receivers perform local invalidation without broadcasting another notification. If a reload handler is registered, invalidation can reload data instead; see below.
 
 Cache operations use Spring's annotation parsing, including interfaces, composed annotations, `@AliasFor`, `@Caching`, and `@CacheConfig` defaults. `@CachePut` notifications honor the operation's `cacheManager`, `cacheResolver`, `keyGenerator`, `condition`, and `unless` settings.
+
+Compile your application with `-parameters` to use named arguments such as `#id` in cache expressions. Positional references such as `#p0` work regardless of the compiler setting. The built-in `BasicCache` supports synchronous cache methods.
 
 ### Time to live and expiration extension
 
@@ -134,7 +138,7 @@ if (metrics != null) {
 
 ### Exporting to Prometheus with Spring Boot Actuator
 
-The application configures Micrometer and Prometheus. In a Spring Boot web application, add these dependencies using the application's Spring Boot dependency management. [Spring Boot 2.7 Actuator and Prometheus](https://docs.spring.io/spring-boot/docs/2.7.18/reference/html/actuator.html#actuator.metrics.export.prometheus)
+The application configures Micrometer and Prometheus. In a Spring Boot web application, add these dependencies using the application's Spring Boot dependency management. [Spring Boot 3.5 Actuator and Prometheus](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html#actuator.metrics.export.prometheus)
 
 ```xml
 <dependency>
@@ -536,6 +540,6 @@ mvn test
 mvn package
 ```
 
-`mvn package` includes tests. Build with JDK 11 or later; the compilation target is Java 11.
+`mvn package` includes tests. Build with JDK 17 or later and Maven 3.6.3 or later. The compilation target is Java 17.
 
 License: GPL-3.0. See [LICENSE](LICENSE).
