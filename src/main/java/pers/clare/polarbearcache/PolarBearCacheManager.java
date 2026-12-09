@@ -1,7 +1,7 @@
 package pers.clare.polarbearcache;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.cache.CacheManager;
-import org.springframework.lang.Nullable;
 import pers.clare.polarbearcache.metrics.CacheMetricsProvider;
 
 import java.util.function.BiFunction;

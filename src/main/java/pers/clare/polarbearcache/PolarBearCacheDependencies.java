@@ -1,6 +1,6 @@
 package pers.clare.polarbearcache;
 
-import org.springframework.lang.NonNull;
+import org.jspecify.annotations.NonNull;
 import pers.clare.polarbearcache.support.CacheDependency;
 
 import java.util.Collection;

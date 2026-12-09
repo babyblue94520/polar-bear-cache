@@ -1,6 +1,6 @@
 package pers.clare.polarbearcache.support;
 
-import org.springframework.lang.NonNull;
+import org.jspecify.annotations.NonNull;
 
 import java.util.function.Function;
 
