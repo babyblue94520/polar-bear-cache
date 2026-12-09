@@ -8,7 +8,7 @@ Best suited for data that is read frequently, changes less often, and can tolera
 
 ## Quick start
 
-This version requires Java 17 or later and targets Spring Boot 3.5.16 with Spring Framework 6.2.19. Spring Boot 3.5.16 is the final open-source release of Spring Boot 3. [Spring Boot 3.5.16 release announcement](https://spring.io/blog/2026/06/25/spring-boot-3-5-16-available-now/)
+This version requires Java 17 or later and targets Spring Boot 4.2.0 with Spring Framework 7.1.0. [Spring Boot 4.2.0 system requirements](https://docs.spring.io/spring-boot/4.2/system-requirements.html)
 
 Run `mvn install` from this checkout to install the development version into your local Maven repository, then add the dependency to your application.
 
@@ -16,7 +16,7 @@ Run `mvn install` from this checkout to install the development version into you
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>polar-bear-cache</artifactId>
-    <version>3.0.0-RELEASE</version>
+    <version>4.0.0-RELEASE</version>
 </dependency>
 ```
 
@@ -138,7 +138,7 @@ if (metrics != null) {
 
 ### Exporting to Prometheus with Spring Boot Actuator
 
-The application configures Micrometer and Prometheus. In a Spring Boot web application, add these dependencies using the application's Spring Boot dependency management. [Spring Boot 3.5 Actuator and Prometheus](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html#actuator.metrics.export.prometheus)
+The application configures Micrometer and Prometheus. In a Spring Boot web application, add these dependencies using the application's Spring Boot dependency management. [Spring Boot 4.2 Actuator and Prometheus](https://docs.spring.io/spring-boot/4.2/reference/actuator/metrics.html#actuator.metrics.export.prometheus)
 
 ```xml
 <dependency>

@@ -8,7 +8,7 @@
 
 ## 快速開始
 
-此版本需要 Java 17 以上，以 Spring Boot 3.5.16 與 Spring Framework 6.2.19 為基準。Spring Boot 3.5.16 是 Spring Boot 3 最後一個開源版本。 [Spring Boot 3.5.16 發行公告](https://spring.io/blog/2026/06/25/spring-boot-3-5-16-available-now/)
+此版本需要 Java 17 以上，以 Spring Boot 4.2.0 與 Spring Framework 7.1.0 為基準。 [Spring Boot 4.2.0 系統需求](https://docs.spring.io/spring-boot/4.2/system-requirements.html)
 
 在此專案執行 `mvn install`，將開發版安裝到本機 Maven 儲存庫，再於應用程式加入此依賴。
 
@@ -16,7 +16,7 @@
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>polar-bear-cache</artifactId>
-    <version>3.0.0-RELEASE</version>
+    <version>4.0.0-RELEASE</version>
 </dependency>
 ```
 
@@ -138,7 +138,7 @@ if (metrics != null) {
 
 ### 透過 Spring Boot Actuator 匯出到 Prometheus
 
-Micrometer 與 Prometheus 由應用程式設定。在 Spring Boot Web 應用程式加入以下依賴，版本由應用程式的 Spring Boot 依賴管理提供。 [Spring Boot 3.5 Actuator 與 Prometheus](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html#actuator.metrics.export.prometheus)
+Micrometer 與 Prometheus 由應用程式設定。在 Spring Boot Web 應用程式加入以下依賴，版本由應用程式的 Spring Boot 依賴管理提供。 [Spring Boot 4.2 Actuator 與 Prometheus](https://docs.spring.io/spring-boot/4.2/reference/actuator/metrics.html#actuator.metrics.export.prometheus)
 
 ```xml
 <dependency>
