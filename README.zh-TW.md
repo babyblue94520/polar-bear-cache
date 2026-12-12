@@ -6,9 +6,21 @@
 
 適合讀取頻繁、異動較少，且可以接受事件傳遞延遲的資料。各實例保有自己的快取；事件傳遞的是失效通知，不是快取值。
 
-## 快速開始
+## 版本對照
 
-此版本需要 Java 17 以上，以 Spring Boot 4.2.0 與 Spring Framework 7.1.0 為基準。 [Spring Boot 4.2.0 系統需求](https://docs.spring.io/spring-boot/4.2/system-requirements.html)
+請依應用程式的 Spring Boot 基準與 Java 版本選擇 Polar Bear Cache 版本。表中的 Spring 版本為各版本的建置基準。
+
+| Polar Bear Cache | 最低 Java 版本 | Spring Boot | Spring Framework |
+| --- | --- | --- | --- |
+| `4.0.0-RELEASE` | 17 | 4.2.0 | 7.1.0 |
+| `3.0.0-RELEASE` | 17 | 3.5.16 | 6.2.19 |
+| `2.0.0-RELEASE` – `2.2.0-RELEASE` | 11 | 2.7.18 | 5.3.39 |
+| `1.3.0-RELEASE` | 11 | 2.7.18 | 5.3.39 |
+| `1.0.0-RELEASE` – `1.2.3-RELEASE` | 11 | 2.5.6 | 5.3.12 |
+
+[Spring Boot 4.2 系統需求](https://docs.spring.io/spring-boot/4.2/system-requirements.html) · [Spring Boot 3.5 系統需求](https://docs.spring.io/spring-boot/3.5/system-requirements.html) · [Spring Boot 2.5 依賴版本](https://docs.spring.io/spring-boot/docs/2.5.6/reference/html/dependency-versions.html)
+
+## 快速開始
 
 在此專案執行 `mvn install`，將開發版安裝到本機 Maven 儲存庫，再於應用程式加入此依賴。
 

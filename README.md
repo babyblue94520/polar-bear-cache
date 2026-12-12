@@ -6,9 +6,21 @@ Serve reads from local caches and broadcast invalidation events across service i
 
 Best suited for data that is read frequently, changes less often, and can tolerate event delivery delays. Each instance maintains its own cache; events carry invalidation notifications, not cached values.
 
-## Quick start
+## Version compatibility
 
-This version requires Java 17 or later and targets Spring Boot 4.2.0 with Spring Framework 7.1.0. [Spring Boot 4.2.0 system requirements](https://docs.spring.io/spring-boot/4.2/system-requirements.html)
+Choose the Polar Bear Cache version that matches your application's Spring Boot baseline and minimum Java version. The Spring columns show the versions used to build each release.
+
+| Polar Bear Cache | Minimum Java | Spring Boot | Spring Framework |
+| --- | --- | --- | --- |
+| `4.0.0-RELEASE` | 17 | 4.2.0 | 7.1.0 |
+| `3.0.0-RELEASE` | 17 | 3.5.16 | 6.2.19 |
+| `2.0.0-RELEASE` – `2.2.0-RELEASE` | 11 | 2.7.18 | 5.3.39 |
+| `1.3.0-RELEASE` | 11 | 2.7.18 | 5.3.39 |
+| `1.0.0-RELEASE` – `1.2.3-RELEASE` | 11 | 2.5.6 | 5.3.12 |
+
+[Spring Boot 4.2 system requirements](https://docs.spring.io/spring-boot/4.2/system-requirements.html) · [Spring Boot 3.5 system requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html) · [Spring Boot 2.5 managed dependencies](https://docs.spring.io/spring-boot/docs/2.5.6/reference/html/dependency-versions.html)
+
+## Quick start
 
 Run `mvn install` from this checkout to install the development version into your local Maven repository, then add the dependency to your application.
 
