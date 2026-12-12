@@ -545,6 +545,48 @@ sequenceDiagram
 
 The invalidation version changes even when there are no requests during an outage, allowing accesses after recovery to detect and discard stale cache data.
 
+## Local cache vs. Redis load test
+
+The source is the `manage.login_log` table in the lab's MySQL 8.0.46 instance. The benchmark reads 4,096 distinct primary keys from MySQL and seeds both caches with the results. Each query returns a 1 KiB string constructed in SQL. Workers issue synchronous requests over pre-opened JDBC and Redis connections. The JDBC connections are read-only and use server-prepared statements (`useServerPrepStmts=true`).
+
+Measured on December 12, 2026 from Windows 11 (Core i9-13900HX, Temurin JDK 21.0.10), connected directly over the lab network to Docker MySQL 8.0.46 and Redis 7.4.9 on a separate Linux host (Core i7-6700). Each metric is the median of three rounds. Latencies below 1 µs are close to the timer resolution.
+
+### Warm reads
+
+The local cache and Redis already contain the MySQL query results. The direct MySQL baseline executes one SQL lookup for each requested key. Per worker and per round, the test measures 200,000 local reads, 10,000 Redis reads, and 10,000 MySQL queries. All three paths use the same key sequence seed. Local reads use more samples to extend the measurement window.
+
+| Workers | Read path | Ops/s | p50 (µs) | p95 (µs) | p99 (µs) | MySQL queries per round |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Direct MySQL | 940 | 1,054.7 | 1,203.5 | 1,437.2 | 10,000 |
+| 1 | Local cache | 10,435,472 | 0.1 | 0.2 | 0.3 | 0 |
+| 1 | Redis | 1,296 | 761.2 | 890.8 | 1,375.3 | 0 |
+| 8 | Direct MySQL | 7,120 | 1,138.1 | 1,377.8 | 1,550.4 | 80,000 |
+| 8 | Local cache | 45,315,253 | 0.1 | 0.2 | 0.2 | 0 |
+| 8 | Redis | 11,815 | 665.6 | 820.2 | 940.2 | 0 |
+
+### New instance after scaling out
+
+Each round reads 1,024 distinct primary keys across eight workers. The new instance starts with an empty local cache and queries MySQL on each miss. Shared Redis retains the query results seeded by the existing instance. The direct MySQL baseline queries the same keys one at a time.
+
+| Read path | Ops/s | p50 (µs) | p95 (µs) | p99 (µs) | MySQL queries per round |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct MySQL | 6,487 | 1,223.2 | 1,427.6 | 1,827.3 | 1,024 |
+| Empty local cache | 6,004 | 1,219.5 | 1,378.0 | 2,310.8 | 1,024 |
+| Warm shared Redis | 11,553 | 681.6 | 931.3 | 1,210.0 | 0 |
+
+A local hit serves the value inside the JVM and avoids a network round trip. The new instance saves 1,024 MySQL queries per batch when it reuses the warm shared Redis cache. Latency varies with the network, database load, and query shape.
+
+### Reproduce the benchmark
+
+Set `PBC_BENCHMARK_JDBC_URL`, `PBC_BENCHMARK_JDBC_USER`, `PBC_BENCHMARK_JDBC_PASSWORD`, and `PBC_BENCHMARK_JDBC_TABLE`. Use a `schema.table` with a single-column integer primary key named `id` and at least 4,096 rows. Start a test Redis instance and run Maven in a separate terminal.
+
+```shell
+docker run --rm -p 127.0.0.1:6379:6379 redis:7-alpine
+mvn -Pcache-benchmark -Dtest=CacheLoadBenchmark test
+```
+
+`PBC_BENCHMARK_REDIS_URL` defaults to `redis://127.0.0.1:6379`. The benchmark prints CSV rows with operations per second, latency percentiles, and MySQL query counts. Redis keys use a unique prefix per run, expire after 15 minutes, and are deleted when the run finishes.
+
 ## Development and verification
 
 ```shell
