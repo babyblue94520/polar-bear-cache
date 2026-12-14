@@ -12,9 +12,9 @@ Choose the Polar Bear Cache version that matches your application's Spring Boot 
 
 | Polar Bear Cache | Minimum Java | Spring Boot | Spring Framework |
 | --- | --- | --- | --- |
-| `4.0.0-RELEASE` | 17 | 4.2.0 | 7.1.0 |
-| `3.0.0-RELEASE` | 17 | 3.5.16 | 6.2.19 |
-| `2.0.0-RELEASE` – `2.2.0-RELEASE` | 11 | 2.7.18 | 5.3.39 |
+| `4.0.0-RELEASE` – `4.0.1-RELEASE` | 17 | 4.2.0 | 7.1.0 |
+| `3.0.0-RELEASE` – `3.0.1-RELEASE` | 17 | 3.5.16 | 6.2.19 |
+| `2.0.0-RELEASE` – `2.2.1-RELEASE` | 11 | 2.7.18 | 5.3.39 |
 | `1.3.0-RELEASE` | 11 | 2.7.18 | 5.3.39 |
 | `1.0.0-RELEASE` – `1.2.3-RELEASE` | 11 | 2.5.6 | 5.3.12 |
 
@@ -28,7 +28,7 @@ Run `mvn install` from this checkout to install the development version into you
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>polar-bear-cache</artifactId>
-    <version>4.0.0-RELEASE</version>
+    <version>4.0.1-RELEASE</version>
 </dependency>
 ```
 
@@ -596,4 +596,4 @@ mvn package
 
 `mvn package` includes tests. Build with JDK 17 or later and Maven 3.6.3 or later. The compilation target is Java 17.
 
-License: GPL-3.0. See [LICENSE](LICENSE).
+License: Apache-2.0. See [LICENSE](LICENSE).
