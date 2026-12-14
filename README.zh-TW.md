@@ -16,7 +16,7 @@
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>polar-bear-cache</artifactId>
-    <version>3.0.0-RELEASE</version>
+    <version>3.0.1-RELEASE</version>
 </dependency>
 ```
 
@@ -542,4 +542,4 @@ mvn package
 
 `mvn package` 包含測試。建置需要 JDK 17 與 Maven 3.6.3 以上版本，編譯目標為 Java 17。
 
-授權：GPL-3.0，詳見 [LICENSE](LICENSE)。
+授權：Apache-2.0，詳見 [LICENSE](LICENSE)。

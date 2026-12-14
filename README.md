@@ -16,7 +16,7 @@ Run `mvn install` from this checkout to install the development version into you
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>polar-bear-cache</artifactId>
-    <version>3.0.0-RELEASE</version>
+    <version>3.0.1-RELEASE</version>
 </dependency>
 ```
 
@@ -542,4 +542,4 @@ mvn package
 
 `mvn package` includes tests. Build with JDK 17 or later and Maven 3.6.3 or later. The compilation target is Java 17.
 
-License: GPL-3.0. See [LICENSE](LICENSE).
+License: Apache-2.0. See [LICENSE](LICENSE).
