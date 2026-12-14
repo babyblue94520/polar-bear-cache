@@ -14,7 +14,7 @@ The source targets Java 11, with Spring Boot 2.7.18 and Spring Framework 5.3.39 
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>polar-bear-cache</artifactId>
-    <version>1.2.3-RELEASE</version>
+    <version>2.2.1-RELEASE</version>
 </dependency>
 ```
 
@@ -538,4 +538,4 @@ mvn package
 
 `mvn package` includes tests. Build with JDK 11 or later; the compilation target is Java 11.
 
-License: GPL-3.0. See [LICENSE](LICENSE).
+License: Apache-2.0. See [LICENSE](LICENSE).
