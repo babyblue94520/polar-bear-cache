@@ -130,14 +130,14 @@ public class CacheMetricsTest {
         cache.put("dept:1", "hr");
 
         cache.evict("missing");
-        cache.evict("regex:^missing:.*");
         assertEquals(0, metricsProvider.getStats("evict_cache").getEvictCount());
 
         cache.evict("user:1");
         assertNull(cache.get("user:1"));
         assertEquals(1, metricsProvider.getStats("evict_cache").getEvictCount());
 
-        cache.evict("regex:^user:.*");
+        cache.evict("user:2");
+        cache.evict("user:3");
         assertNull(cache.get("user:2"));
         assertNull(cache.get("user:3"));
         assertEquals("hr", cache.get("dept:1", String.class));
@@ -147,8 +147,7 @@ public class CacheMetricsTest {
         CacheStats stats = metricsProvider.getStats("evict_cache");
         assertEquals(1, stats.getClearCount());
         assertEquals(3, stats.getEvictCount());
-        assertEquals(1, stats.getKeyEvictCount());
-        assertEquals(2, stats.getRegexEvictCount());
+        assertEquals(3, stats.getKeyEvictCount());
         assertEquals(0, stats.getExpiredCount());
         assertNull(cache.get("dept:1"));
     }
@@ -194,7 +193,8 @@ public class CacheMetricsTest {
         cache.put("user:2", "bob");
         cacheManager.onEvict("evict_cache", (key, value) -> "user:1".equals(key) ? "updated" : null);
 
-        cache.evict("regex:^user:.*");
+        cache.evict("user:1");
+        cache.evict("user:2");
 
         assertEquals("updated", cache.get("user:1", String.class));
         assertNull(cache.get("user:2"));

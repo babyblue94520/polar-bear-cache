@@ -12,9 +12,9 @@
 
 | Polar Bear Cache | 最低 Java 版本 | Spring Boot | Spring Framework |
 | --- | --- | --- | --- |
-| `4.0.0-RELEASE` – `4.0.1-RELEASE` | 17 | 4.2.0 | 7.1.0 |
-| `3.0.0-RELEASE` – `3.0.1-RELEASE` | 17 | 3.5.16 | 6.2.19 |
-| `2.0.0-RELEASE` – `2.2.1-RELEASE` | 11 | 2.7.18 | 5.3.39 |
+| `4.0.0-RELEASE` – `4.1.0-RELEASE` | 17 | 4.2.0 | 7.1.0 |
+| `3.0.0-RELEASE` – `3.1.0-RELEASE` | 17 | 3.5.16 | 6.2.19 |
+| `2.0.0-RELEASE` – `2.3.0-RELEASE` | 11 | 2.7.18 | 5.3.39 |
 | `1.3.0-RELEASE` | 11 | 2.7.18 | 5.3.39 |
 | `1.0.0-RELEASE` – `1.2.3-RELEASE` | 11 | 2.5.6 | 5.3.12 |
 
@@ -28,7 +28,7 @@
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>polar-bear-cache</artifactId>
-    <version>4.0.1-RELEASE</version>
+    <version>4.1.0-RELEASE</version>
 </dependency>
 ```
 
@@ -79,7 +79,7 @@ public void deleteAll() {
 | 操作 | 本地行為 | 已配置 event service 時 |
 | --- | --- | --- |
 | `@Cacheable` | 命中時回傳快取，未命中時載入 | 不廣播讀取結果 |
-| `@CachePut` | Spring 寫入方法回傳值，並清除相關依賴 | 發出對應 key 的失效通知 |
+| `@CachePut` | 清除對應 key 與相關依賴，不存入回傳值 | 發出對應 key 的失效通知 |
 | `@CacheEvict` | 清除對應 key 與相關依賴 | 發出對應 key 的失效通知 |
 | `@CacheEvict(allEntries = true)` | 清除指定快取及相關依賴 | 發出該快取的清除通知 |
 
@@ -88,6 +88,14 @@ public void deleteAll() {
 Cache operation 使用 Spring 的 annotation 解析，包含 interface、組合註解、`@AliasFor`、`@Caching` 及 `@CacheConfig` 預設值。`@CachePut` 通知依 operation 的 `cacheManager`、`cacheResolver`、`keyGenerator`、`condition` 與 `unless` 處理。
 
 快取運算式若以 `#id` 等名稱引用方法參數，請在編譯應用程式時啟用 `-parameters`。`#p0` 等位置參照不受此編譯設定影響。內建的 `BasicCache` 支援同步快取方法。
+
+### 載入與寫入期間的失效
+
+讀取資料來源期間若收到失效通知、本機清除、`@CachePut`、`cache.put` 或斷線恢復，該次載入的值只回傳給呼叫端，不寫入快取，下次讀取會重新載入。`@Cacheable` 與 `sync = true` 都適用。
+
+`@CachePut` 不存入回傳值，而是在方法成功後清除該 key、清除依賴並通知其他實例，下次讀取再載入。並行寫入的先後順序只有資料來源知道，存入回傳值可能讓較舊的值蓋掉較新的值。需要直接存入時請呼叫 `cache.put`，由呼叫端確保該值是最新的。
+
+此機制無法處理尚未送達或遺失的通知，也無法辨識失效後才從落後副本或舊交易快照讀到的資料，因此仍建議設定 TTL。直接呼叫 `cache.get(key)` 再 `cache.put(key, value)` 視為直接寫入，不受保護，請改用 `cache.get(key, loader)`。
 
 ### 存活時間與延長
 
@@ -113,11 +121,23 @@ public User find(Long id) {
 
 `CacheAlive` 的完整類名是 `pers.clare.polarbearcache.annotation.CacheAlive`，時間也可使用 `PT30S`。設定以 cache name 共用，同名快取應使用一致的 TTL 與 extension，避免不同方法的設定互相覆蓋。
 
+若快取在設定被讀到之前就已建立（例如較早初始化的 bean 或 `@Lazy` bean），讀到後會套用到既有快取。先前未設 TTL 存入的項目會在下次讀取時視為過期。自訂 `createCache` 自行建立的快取不受影響。
+
 ### 交易行為
 
 Manager 建立繼承 `BasicCache` 的 `TransactionCache`。當 Spring transaction synchronization 啟用時，`put`、`evict`、`clear` 及 `putNotify` 會延後至 afterCommit 執行；未啟用時立即執行。與 Spring 相同，`putIfAbsent` 即使在交易中也立即執行，rollback 不會撤銷寫入。`BasicCache` 本身一律立即執行操作。
 
+commit 結果不明時（例如 commit 途中連線中斷），資料可能已寫入，因此清除與通知仍會執行，但不會存入任何值。在沒有實際交易的範圍內失敗時（例如 `PROPAGATION_SUPPORTS`、`PROPAGATION_NOT_SUPPORTED`），先前的寫入不會復原，處理方式相同。
+
+同一交易內清除某個 key 之後才載入的值，commit 後不會留在快取。清除要到 commit 才生效，期間的載入仍可能讀到其他快取的舊值。
+
+在其他 `afterCommit` 回呼或 `@TransactionalEventListener` 中呼叫這些操作也會生效，於同一交易的 afterCompletion 階段執行。
+
+交易曾退回 savepoint 時（例如 `PROPAGATION_NESTED`），退回之前登記的寫入與載入結果都不會存入快取，清除仍會執行。
+
 `@Cacheable(sync = true)` 使用的 `get(key, Callable)` 會原子載入並立即快取，rollback 不會撤銷該值。呼叫端必須自行避免快取未 commit 的資料；本元件不提供交易隔離。
+
+同一個 key 同時只載入一次，其他呼叫端等待結果；若載入失敗或期間被失效，會重新載入。載入函式可以讀寫任何快取，包含同一個快取的其他 key，但不同 key 的載入不可互相等待。
 
 ## 快取指標
 
@@ -141,12 +161,16 @@ if (metrics != null) {
 | `getHitCount()`、`getMissCount()` | 讀取時有無有效快取項目。Loader 失敗仍計為一次 miss。 |
 | `getBypassCount()` | 快取不可用時略過快取的讀取次數。這些讀取也包含在 `getMissCount()`。 |
 | `getPutCount()` | 透過 `put` 寫入及透過 `putIfAbsent` 成功新增的次數。 |
-| `getEvictCount()` | 單鍵與 regex eviction 成功移除的總項目數。 |
-| `getKeyEvictCount()`、`getRegexEvictCount()` | 兩種 eviction 各自移除的項目數。成功 reload 會保留項目，移除計數增加 0。 |
+| `getEvictCount()` | 清除 key 時成功移除的項目數。成功 reload 會保留項目，移除計數增加 0。 |
+| `getKeyEvictCount()` | 與 `getEvictCount()` 相同。 |
 | `getExpiredCount()` | 依 `@CacheAlive` 或 `polar-bear-cache.duration` 設定到期、且實際移除或替換的項目數。執行快取操作或背景清理時處理到期項目才計數。 |
 | `getClearCount()` | 整批清除快取的次數。 |
 | `getRecoveryClearCount()` | 恢復時丟棄該快取儲存的次數，包含重試或丟棄空的儲存。此值獨立於 `getClearCount()`。 |
+| `getRejectedLoadCount()` | 載入期間 key 被清除或寫入，因此沒有保留在快取的載入值數量，包含 `onEvict` 處理器產生的值。呼叫端仍會取得該值。 |
+| `getLoadRetryCount()` | 重新載入的次數：`sync = true` 的呼叫端等待其他載入，但該值沒有保留，或 `onEvict` 處理器的值在寫入時被清除而再次執行。一般 `@Cacheable` 在一次呼叫內不會載入兩次，下次讀取會計為 miss。 |
 | `getRequestCount()`、`getHitRate()`、`getMissRate()` | Hit 與 miss 的總和，以及各自占總讀取數的比例。首次讀取前，兩個比例都是 `0.0`。 |
+
+`CacheMetricsProvider.getNotificationRetryCount()` 回傳重送失敗通知的次數，不論成功與否。一則通知可能涵蓋所有快取，因此由 manager 計數。
 
 ### 透過 Spring Boot Actuator 匯出到 Prometheus
 
@@ -201,11 +225,16 @@ public class PolarBearMetricsConfiguration {
             FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getKeyEvictCount())
                     .tags("cache", cache, "cause", "key")
                     .register(registry);
-            FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getRegexEvictCount())
-                    .tags("cache", cache, "cause", "regex")
-                    .register(registry);
             FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getExpiredCount())
                     .tags("cache", cache, "cause", "ttl")
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.loads.rejected", metrics, p -> p.getStats(cache).getRejectedLoadCount())
+                    .tags("cache", cache)
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.load.retries", metrics, p -> p.getStats(cache).getLoadRetryCount())
+                    .tags("cache", cache)
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.notification.retries", metrics, CacheMetricsProvider::getNotificationRetryCount)
                     .register(registry);
         };
     }
@@ -290,7 +319,7 @@ polar-bear-cache:
   notification-retry-interval: 5s
 ```
 
-相同訊息內容只保留一筆紀錄：單 key 失效、指定 cache 清除、全部清除分別比對。發送在 Map 鎖外執行，只有失敗才新增或替換紀錄。重送或中途相同通知成功時，只條件式移除發送前看到的那筆紀錄，不會刪掉期間新增的失敗；不同通知成功不會取消它。每次失敗都建立新紀錄，包含重送失敗。併發時可能額外重送，或在成功後因另一個尚未完成的發送失敗而再次留下紀錄；每批重送遇到第一筆失敗就停止，失敗與尚未處理的紀錄保留到下一個間隔再試，已成功的紀錄照常移除。adapter 應支援並行發送並設定逾時。
+相同訊息內容只保留一筆紀錄：單 key 失效、指定 cache 清除、全部清除分別比對。發送在 Map 鎖外執行，只有失敗才新增或替換紀錄。重送或中途相同通知成功時，只條件式移除發送前看到的那筆紀錄，不會刪掉期間新增的失敗；不同通知成功不會取消它。每次失敗都建立新紀錄，包含重送失敗。併發時可能額外重送，或在成功後因另一個尚未完成的發送失敗而再次留下紀錄；每批重送遇到第一筆失敗就停止，失敗與尚未處理的紀錄保留到下一個間隔再試，已成功的紀錄照常移除。adapter 應支援並行發送並設定逾時。保留的紀錄超過 10,000 筆時，改以一筆全部清除的通知取代，避免長時間斷線耗盡記憶體。
 
 間隔從上一批重送完成後起算，與過期清理共用背景執行緒；manager 關閉時停止排程。紀錄不持久化，程序重啟會遺失，長期故障時不同通知的紀錄可能持續增加。`send()` 正常返回即視為成功，無法偵測返回後的非同步失敗或接收端漏收；adapter 必須在可偵測的發送失敗時拋出例外，仍建議以固定 TTL 保底。
 
@@ -341,6 +370,10 @@ dependencies.depend("UserSummary", key -> "summary:" + key, "User");
 
 第一個參數是「依賴其他快取的名稱」，後面的名稱是來源。依賴清除會沿關係傳遞；接收遠端失效通知時也會處理本地依賴。
 
+依賴快取會在它的所有來源都清除後才清除，避免期間的載入以尚未清除的來源重建。依賴關係形成循環時無法保證此順序。
+
+轉換函式回傳 `null` 時略過該依賴快取；拋出例外時清除整份依賴快取。清除以單一 key 為單位；要清除多個 key 時，請逐一清除、清除整份快取，或以 `true` 設定依賴。
+
 ## Reload 與清除回呼
 
 以下片段中的 `cacheManager` 是注入的 `PolarBearCacheManager`：
@@ -356,6 +389,8 @@ cacheManager.onClear("AllUsers", () -> refreshLocalIndex());
 - 單 key 失效即使沒有舊值也可呼叫 handler，`oldValue` 可能是 null。整份 clear 則逐一處理既有 entry。
 - handler 發生例外時記錄錯誤並嘗試移除原值，繼續其餘清除與通知流程。
 - handler 執行期間若同 key 已被更新，條件式移除／替換會保留新值。
+- handler 執行期間若同 key 再次失效，先前的結果不會留下，由後一次失效重新呼叫 handler。
+- `onClear` 在該次清除涉及的所有依賴快取都清完後才執行。
 - handler 應直接查詢資料來源，避免再透過相同快取取得待失效資料。
 
 ### 程式化清除
@@ -372,12 +407,21 @@ cacheManager.onlyClear();             // 僅本地清除所有快取
 
 `only*` 方法不發送通知，且立即執行。manager 的具名方法會處理依賴；直接呼叫 cache 的 `onlyEvict`／`onlyClear` 只作用於該 cache。
 
+清除所有快取的期間，讀取會短暫繞過快取，避免從尚未清除的快取取得舊資料。有 `onEvict` handler 的快取先重新載入，且在整個清除完成前不存入一般載入的值。
+
 ## 自訂實作與升級注意事項
 
+- 4.1.0 的 `@CachePut` 改為清除並通知，不再存入回傳值，下次讀取時重新載入。只把值放在快取、沒有資料來源可重新載入的用法會讀不到值，請改為直接呼叫 `cache.put` 與 `putNotify`。未繼承 `BasicCache` 的自訂快取仍會收到 `put` 與 `putNotify`。
+- 4.1.0 移除 `CachePutAop`、`CachePutConfig` 與 `CacheAnnotationFactory.getCachePuts`，通知改由快取攔截器發出。自訂 aspect 請改為呼叫 `PolarBearCache.evict`。
+- 4.1.0 移除 `regex:` 清除、`CacheKeyUtil` 與 `CacheStats.getRegexEvictCount()`。以 `regex:` 開頭的 key 改視為一般 key，只清除完全相同的項目，不會報錯，升級前請先確認沒有使用。呼叫 `getRegexEvictCount()` 的程式需刪除該項指標。
+- 不支援 `Mono`、`Flux` 等 reactive 回傳型別：`@Cacheable` 會拋出 `UnsupportedOperationException`。`@CachePut` 可回傳 `CompletableFuture`，完成後才清除並通知。
+- 滾動升級期間，新舊版本對 `regex:` 開頭的通知解讀不同；若仍有使用，請先改寫再升級。
 - `PolarBearCache.putNotify(String key)` 是必要方法，自訂實作必須明確提供通知行為。
 - 自訂 `PolarBearCacheEventService` 必須實作失效版本契約。
 - 已移除 Composite manager、EventSender 與 EventReceiver；事件收發整合在各 manager 內。
 - 日誌使用 SLF4J API，實際 logging backend 由應用程式提供。
+- `@Cacheable` 改由 `BasicCache.putLoaded` 寫入。子類別若覆寫 `put` 以攔截寫入，需一併覆寫此方法。manager 清除快取時呼叫 `clearStorage`，覆寫 `onlyClear` 者需改為覆寫此方法。
+- `@CachePut` 與載入期間的失效保護需使用 Spring 預設的 proxy 模式，不支援 AspectJ 模式。自訂 `CacheInterceptor` 必須繼承 `CacheLoadInterceptor`。不符合時啟動會拋出例外，避免 `@CachePut` 只更新本機而未通知其他實例。
 - BasicCache 將 key 轉成字串；不同 key 的字串表示必須能區分。
 - 預設無 TTL 且沒有容量上限；大量不同 key 應搭配適當失效策略。
 
@@ -438,7 +482,7 @@ flowchart TB
 - 讀取命中本地快取就回傳；未命中則查資料庫，符合快取條件時回填本地。
 - 異動先處理本地快取，再通知其他實例清除失效資料。manager 會略過自己 UUID 的通知，接收端也不會再次廣播。失敗紀錄由 manager 管理；發送成功時條件式移除先前紀錄，每批重送遇到第一筆失敗就停止。
 - 事件服務不可用時繞過快取；恢復後依失效版本丟棄舊的本地 storage。
-- 圖中呈現失效處理路徑；`@CachePut` 會在本地寫入回傳值，reload handler 也可重新載入而非移除資料。通知傳遞有延遲，各實例可能短暫讀到不同版本，不保證強一致性。
+- 圖中呈現失效處理路徑；reload handler 可重新載入而非移除資料。通知傳遞有延遲，各實例可能短暫讀到不同版本，不保證強一致性。
 
 ### 本地讀取
 
@@ -505,7 +549,7 @@ sequenceDiagram
     A-->>Client: 回傳結果
 ```
 
-此圖以預設方法執行後的失效為例。事件接收是非同步的，可能在呼叫端收到結果之後才完成；圖中兩個接收分支不代表跨實例的送達順序。`@CachePut` 則由 Spring 寫入本地回傳值，再由通知邏輯處理依賴並發送失效事件。
+此圖以預設方法執行後的失效為例。事件接收是非同步的，可能在呼叫端收到結果之後才完成；圖中兩個接收分支不代表跨實例的送達順序。`@CachePut` 的流程相同。
 
 ### 斷線與恢復
 

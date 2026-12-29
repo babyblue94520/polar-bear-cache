@@ -49,15 +49,5 @@ class MergedCacheAnnotationTest {
         Service target = new Service();
         factory.postProcessBeforeInitialization(target, "service");
         assertEquals(5000, factory.getCacheAlive("defaults").getEffectiveTime());
-        PolarBearCacheManager manager = mock(PolarBearCacheManager.class);
-        PolarBearCache cache = mock(PolarBearCache.class);
-        when(manager.getCache("composed")).thenReturn(cache);
-        DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("named", manager);
-        CachePutAop advisor = new CachePutAop(new PolarBearCacheManager[]{manager}, factory, beans);
-        ProxyFactory proxy = new ProxyFactory(target);
-        proxy.addAdvisor(advisor);
-        ((Operations) proxy.getProxy()).put("key");
-        verify(cache).putNotify("key");
     }
 }

@@ -1,14 +1,11 @@
 package pers.clare.polarbearcache.impl;
 
-import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.cache.Cache;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import pers.clare.polarbearcache.*;
 import pers.clare.polarbearcache.event.EventDataCodec;
 import pers.clare.polarbearcache.metrics.CacheAvailability;
@@ -21,8 +18,11 @@ import pers.clare.polarbearcache.support.CacheDependency;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 
 public class BasicCacheManager implements
@@ -35,8 +35,13 @@ public class BasicCacheManager implements
 
     protected final ConcurrentMap<String, PolarBearCache> cacheMap = new ConcurrentHashMap<>(16);
 
+    // Caches created before their @CacheAlive settings were found, such as by an earlier bean.
+    private final ConcurrentMap<String, BasicCache> awaitingAlive = new ConcurrentHashMap<>();
+
     private static final String EVENT_PREFIX = "~pbc1~\n";
     private final String senderId = UUID.randomUUID().toString();
+    // Beyond this, a single clear-all notification replaces the retained ones, so a long outage cannot exhaust memory.
+    static final int MAX_FAILED_NOTIFICATIONS = 10_000;
     private final ConcurrentMap<String, FailedNotification> failedNotifications = new ConcurrentHashMap<>();
 
     private static final class FailedNotification {
@@ -55,8 +60,9 @@ public class BasicCacheManager implements
 
     private final PolarBearCacheDependencies cacheDependencies;
 
-    @Nullable
     private final PolarBearCacheEventService eventService;
+
+    private final LongAdder notificationRetries = new LongAdder();
 
     private final CacheMetricsProvider metricsProvider = new CacheMetricsProvider() {
         @Override
@@ -78,6 +84,11 @@ public class BasicCacheManager implements
         }
 
         @Override
+        public long getNotificationRetryCount() {
+            return notificationRetries.sum();
+        }
+
+        @Override
         public Map<String, CacheStats> getAllStats() {
             Map<String, CacheStats> snapshots = new HashMap<>();
             cacheMap.forEach((name, cache) -> {
@@ -91,12 +102,14 @@ public class BasicCacheManager implements
     private final ScheduledExecutorService executor = Executors.newScheduledThreadPool(1);
     private volatile long invalidationVersion;
     private final AtomicBoolean recoveryActive = new AtomicBoolean();
+    private final AtomicInteger fullClears = new AtomicInteger();
+    private final AtomicInteger bypasses = new AtomicInteger();
 
     public BasicCacheManager(
             CacheAnnotationFactory cacheAnnotationFactory
             , PolarBearCacheProperties properties
             , PolarBearCacheDependencies cacheDependencies
-            , @Nullable PolarBearCacheEventService eventService
+            , PolarBearCacheEventService eventService
     ) {
         this.cacheAnnotationFactory = cacheAnnotationFactory;
         this.properties = properties;
@@ -107,6 +120,7 @@ public class BasicCacheManager implements
 
     @Override
     public void afterPropertiesSet() {
+        cacheAnnotationFactory.onCacheAlive(this::applyAlive);
         if (eventService != null) eventService.addListener(this::receive);
     }
 
@@ -127,7 +141,14 @@ public class BasicCacheManager implements
 
     public void expire() {
         long now = System.currentTimeMillis();
-        cacheMap.forEach((key, cache) -> cache.expire(now));
+        cacheMap.forEach((name, cache) -> {
+            try {
+                cache.expire(now);
+            } catch (RuntimeException e) {
+                // An exception would cancel the scheduled cleanup for good.
+                log.error("Cache expiration failed {}", name, e);
+            }
+        });
     }
 
     @Override
@@ -140,14 +161,18 @@ public class BasicCacheManager implements
     }
 
     protected PolarBearCache createCache(String name) {
-        long effectiveTime = properties.getEffectiveTime();
-        boolean extension = properties.isExtension();
+        BasicCache cache = new TransactionCache(this, name, properties.getEffectiveTime(), properties.isExtension());
+        // Register first, so settings found concurrently are applied by one side or the other.
+        awaitingAlive.put(name, cache);
+        applyAlive(name);
+        return cache;
+    }
+
+    private void applyAlive(String name) {
         CacheAliveConfig config = cacheAnnotationFactory.getCacheAlive(name);
-        if (config != null) {
-            effectiveTime = config.getEffectiveTime();
-            extension = config.isExtension();
-        }
-        return new TransactionCache(this, name, effectiveTime, extension);
+        if (config == null) return;
+        BasicCache cache = awaitingAlive.remove(name);
+        if (cache != null) cache.applyAlive(config);
     }
 
     @Override
@@ -210,12 +235,9 @@ public class BasicCacheManager implements
     public void onlyClear(String name) {
         if (name == null) return;
         PolarBearCache cache = getCacheOrNull(name);
-        if (cache != null) {
-            cache.onlyClear();
-        } else {
-            dispatchClear(name);
-        }
+        boolean dispatch = cache == null || clearStorage(cache);
         clearDependents(name);
+        if (dispatch) dispatchClear(name);
         log.debug("clear {}", name);
     }
 
@@ -231,30 +253,64 @@ public class BasicCacheManager implements
      * Clear all cache data and publish clear all event
      */
     public void clear() {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    onlyClear();
-                    clearAllNotify();
-                }
-            });
-        } else {
+        AfterCommit.run(() -> {
             onlyClear();
             clearAllNotify();
-        }
+        });
     }
 
     /**
      * Clear all cache data
      */
     public void onlyClear() {
-        for (PolarBearCache value : cacheMap.values()) {
-            value.onlyClear();
+        fullClears.incrementAndGet();
+        try {
+            // Eviction handlers read the data source, so reload their caches before others read them.
+            Set<String> reloadable = new HashSet<>(evictHandlers.keySet());
+            clearAll(reloadable::contains);
+            // Bypass caches meanwhile, or a load could copy old data from a cache not cleared yet.
+            bypasses.incrementAndGet();
+            try {
+                clearAll(name -> !reloadable.contains(name));
+            } finally {
+                bypasses.decrementAndGet();
+            }
+        } finally {
+            fullClears.decrementAndGet();
         }
         clearHandlers.forEach((name, handlers) -> {
-            if (!cacheMap.containsKey(name)) run(handlers);
+            PolarBearCache cache = cacheMap.get(name);
+            if (cache == null || cache instanceof BasicCache) run(handlers);
         });
+    }
+
+    private void clearAll(Predicate<String> names) {
+        cacheMap.forEach((name, cache) -> {
+            if (names.test(name)) clearStorage(cache);
+        });
+    }
+
+    /**
+     * Returns whether the caller must run the onClear handlers.
+     */
+    private boolean clearStorage(PolarBearCache cache) {
+        if (cache instanceof BasicCache) {
+            ((BasicCache) cache).clearStorage();
+            return true;
+        }
+        clearCustom(cache);
+        return false;
+    }
+
+    private boolean clearCustom(PolarBearCache cache) {
+        try {
+            cache.onlyClear();
+            return true;
+        } catch (RuntimeException e) {
+            // Other caches must still be cleared and other instances notified.
+            log.error("Cache clear failed {}", cache.getName(), e);
+            return false;
+        }
     }
 
     /**
@@ -280,9 +336,18 @@ public class BasicCacheManager implements
         } catch (RuntimeException e) {
             // Each failure gets a fresh identity, including failures of the same retry.
             failedNotifications.put(body, new FailedNotification(message));
+            if (failedNotifications.size() > MAX_FAILED_NOTIFICATIONS) mergeFailedNotifications();
             log.error("Cache notification failed; retained for retry", e);
             return false;
         }
+    }
+
+    private void mergeFailedNotifications() {
+        // Remove only what was recorded before the clear-all, which may be sent at any time from now on.
+        Map<String, FailedNotification> merged = new HashMap<>(failedNotifications);
+        merged.remove("");
+        failedNotifications.put("", new FailedNotification(EVENT_PREFIX + senderId + "\n"));
+        merged.forEach(failedNotifications::remove);
     }
 
     void retryNotifications() {
@@ -290,6 +355,7 @@ public class BasicCacheManager implements
             String body = entry.getKey();
             FailedNotification pending = entry.getValue();
             if (failedNotifications.get(body) == pending) {
+                notificationRetries.increment();
                 if (!attemptNotification(body, pending.message, pending)) return;
             }
         }
@@ -297,78 +363,82 @@ public class BasicCacheManager implements
 
     public void evictDependents(String name, String key) {
         if (name == null || key == null) return;
-        DependencyTraversal traversal = new DependencyTraversal();
-        traversal.activeNames.add(name);
-        traversal.clearedCaches.add(name);
-        traversal.markEvicted(name, key);
-        evictDependents(name, key, traversal);
-    }
-
-    private void evictDependents(String name, String key, DependencyTraversal traversal) {
-        if (cacheDependencies == null) return;
-        Collection<CacheDependency> dependents = cacheDependencies.find(name);
-        if (dependents == null || dependents.isEmpty()) return;
-        for (CacheDependency dependent : dependents) {
-            String dependentName = dependent.getName();
-            if (dependentName == null || traversal.activeNames.contains(dependentName)) continue;
-
-            if (Boolean.TRUE.equals(dependent.getAllEntries())) {
-                if (!traversal.clearedCaches.add(dependentName)) continue;
-                PolarBearCache cache = getCacheOrNull(dependentName);
-                if (cache != null) cache.onlyClear();
-                clearDependents(dependentName, traversal.clearedCaches);
-            } else {
-                try {
-                    String dependentKey = dependent.getKeyConverter().apply(key);
-                    if (dependentKey == null
-                        || traversal.clearedCaches.contains(dependentName)
-                        || !traversal.markEvicted(dependentName, dependentKey)
-                    ) continue;
-
-                    PolarBearCache cache = getCacheOrNull(dependentName);
-                    if (cache != null) cache.onlyEvict(dependentKey);
-
-                    traversal.activeNames.add(dependentName);
-                    try {
-                        evictDependents(dependentName, dependentKey, traversal);
-                    } finally {
-                        traversal.activeNames.remove(dependentName);
-                    }
-                } catch (Exception e) {
-                    log.error(e.getMessage(), e);
-                }
-            }
-        }
+        invalidateDependents(new Target(name, key));
     }
 
     public void clearDependents(String name) {
         if (name == null) return;
-        Set<String> visited = new HashSet<>();
-        visited.add(name);
-        clearDependents(name, visited);
+        invalidateDependents(new Target(name, null));
     }
 
-    private void clearDependents(String name, Set<String> visited) {
+    /**
+     * One key of a cache, or all of them if the key is {@code null}.
+     */
+    private record Target(String name, String key) {
+    }
+
+    /**
+     * Invalidates each dependent only after everything it depends on,
+     * or a load in between could rebuild it from a source not invalidated yet.
+     */
+    private void invalidateDependents(Target source) {
         if (cacheDependencies == null) return;
-        Collection<CacheDependency> dependents = cacheDependencies.find(name);
-        if (dependents == null || dependents.isEmpty()) return;
-        PolarBearCache cache;
+        Set<Target> visited = new HashSet<>();
+        visited.add(source);
+        // The caller decides whether the source itself is cleared.
+        visited.add(new Target(source.name, null));
+        Set<String> path = new HashSet<>();
+        path.add(source.name);
+        Deque<Target> ordered = new ArrayDeque<>();
+        collectDependents(source, visited, path, ordered);
+
+        List<String> cleared = new ArrayList<>();
+        for (Target target : ordered) {
+            PolarBearCache cache = getCacheOrNull(target.name);
+            if (cache == null) continue;
+            if (target.key == null) {
+                if (clearStorage(cache)) cleared.add(target.name);
+            } else {
+                try {
+                    cache.onlyEvict(target.key);
+                } catch (RuntimeException e) {
+                    log.error("Cache eviction failed {}", target.name, e);
+                }
+            }
+        }
+        // onClear handlers run after every dependent cache is invalidated.
+        cleared.forEach(this::dispatchClear);
+    }
+
+    /**
+     * Adds each dependent in front of its own dependents, which are collected first.
+     */
+    private void collectDependents(Target source, Set<Target> visited, Set<String> path, Deque<Target> ordered) {
+        Collection<CacheDependency> dependents = cacheDependencies.find(source.name);
+        if (dependents == null) return;
         for (CacheDependency dependent : dependents) {
-            String dependentName = dependent.getName();
-            if (!visited.add(dependentName)) continue;
-            cache = getCacheOrNull(dependentName);
-            if (cache != null) cache.onlyClear();
-            clearDependents(dependentName, visited);
+            Target target = resolveDependent(source, dependent);
+            if (target == null) continue;
+            // Converted keys could differ on every round of a cyclic dependency.
+            boolean cyclic = target.key != null && path.contains(target.name);
+            if (cyclic || !visited.add(target)) continue;
+            boolean entered = path.add(target.name);
+            collectDependents(target, visited, path, ordered);
+            if (entered) path.remove(target.name);
+            ordered.addFirst(target);
         }
     }
 
-    private static class DependencyTraversal {
-        private final Set<String> activeNames = new HashSet<>();
-        private final Set<String> clearedCaches = new HashSet<>();
-        private final Map<String, Set<String>> evictedKeys = new HashMap<>();
-
-        private boolean markEvicted(String name, String key) {
-            return evictedKeys.computeIfAbsent(name, ignored -> new HashSet<>()).add(key);
+    private Target resolveDependent(Target source, CacheDependency dependent) {
+        String name = dependent.getName();
+        if (name == null) return null;
+        if (source.key == null || Boolean.TRUE.equals(dependent.getAllEntries())) return new Target(name, null);
+        try {
+            String key = dependent.getKeyConverter().apply(source.key);
+            return key == null ? null : new Target(name, key);
+        } catch (RuntimeException e) {
+            log.error("Key conversion failed, clearing dependent cache {}", name, e);
+            return new Target(name, null);
         }
     }
 
@@ -402,6 +472,20 @@ public class BasicCacheManager implements
         return evictHandlers.get(name);
     }
 
+    /**
+     * Whether all caches are being cleared, including the reloads by onEvict handlers.
+     */
+    boolean isClearingAll() {
+        return fullClears.get() > 0;
+    }
+
+    /**
+     * Whether reads must skip every cache, because some still hold data that is being cleared.
+     */
+    boolean isBypassed() {
+        return bypasses.get() > 0;
+    }
+
     public boolean isCacheable() {
         if (eventService == null) return true;
         if (!eventService.isAvailable()) return false;
@@ -418,10 +502,13 @@ public class BasicCacheManager implements
             long version = eventService.getInvalidationVersion();
             if (version == invalidationVersion) return true;
             // Discard stale data directly: eviction handlers can repopulate it.
+            boolean discarded = true;
             for (PolarBearCache cache : cacheMap.values()) {
                 if (cache instanceof BasicCache) ((BasicCache) cache).discardStorage();
-                else cache.onlyClear();
+                else discarded &= clearCustom(cache);
             }
+            // Keep bypassing and try again on the next read, rather than fail it or use old data.
+            if (!discarded) return false;
             // The event service increments its version on every possible outage.
             if (!eventService.isAvailable() || eventService.getInvalidationVersion() != version) return false;
             invalidationVersion = version;

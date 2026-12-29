@@ -15,6 +15,7 @@ class BasicCacheTransactionTest {
 
     @AfterEach
     void cleanupSynchronization() {
+        TransactionSynchronizationManager.setActualTransactionActive(false);
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.clearSynchronization();
         }
@@ -124,6 +125,7 @@ class BasicCacheTransactionTest {
         TransactionCache cache = new TransactionCache(manager, "cache", 0, false);
         cache.put("old", "value");
         TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
         cache.put("new", "value");
         cache.evict("old");
         cache.clear();

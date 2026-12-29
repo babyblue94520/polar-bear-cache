@@ -12,9 +12,9 @@ Choose the Polar Bear Cache version that matches your application's Spring Boot 
 
 | Polar Bear Cache | Minimum Java | Spring Boot | Spring Framework |
 | --- | --- | --- | --- |
-| `4.0.0-RELEASE` – `4.0.1-RELEASE` | 17 | 4.2.0 | 7.1.0 |
-| `3.0.0-RELEASE` – `3.0.1-RELEASE` | 17 | 3.5.16 | 6.2.19 |
-| `2.0.0-RELEASE` – `2.2.1-RELEASE` | 11 | 2.7.18 | 5.3.39 |
+| `4.0.0-RELEASE` – `4.1.0-RELEASE` | 17 | 4.2.0 | 7.1.0 |
+| `3.0.0-RELEASE` – `3.1.0-RELEASE` | 17 | 3.5.16 | 6.2.19 |
+| `2.0.0-RELEASE` – `2.3.0-RELEASE` | 11 | 2.7.18 | 5.3.39 |
 | `1.3.0-RELEASE` | 11 | 2.7.18 | 5.3.39 |
 | `1.0.0-RELEASE` – `1.2.3-RELEASE` | 11 | 2.5.6 | 5.3.12 |
 
@@ -28,7 +28,7 @@ Run `mvn install` from this checkout to install the development version into you
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>polar-bear-cache</artifactId>
-    <version>4.0.1-RELEASE</version>
+    <version>4.1.0-RELEASE</version>
 </dependency>
 ```
 
@@ -79,7 +79,7 @@ public void deleteAll() {
 | Operation | Local behavior | With an event service configured |
 | --- | --- | --- |
 | `@Cacheable` | Return the cached value on a hit; load on a miss | Do not broadcast read results |
-| `@CachePut` | Spring caches the method's return value, and dependent caches are invalidated | Send an invalidation notification for the key |
+| `@CachePut` | Invalidate the key and its dependents without storing the return value | Send an invalidation notification for the key |
 | `@CacheEvict` | Invalidate the key and its dependents | Send an invalidation notification for the key |
 | `@CacheEvict(allEntries = true)` | Clear the specified cache and its dependents | Send a notification to clear that cache |
 
@@ -88,6 +88,14 @@ Receivers perform local invalidation without broadcasting another notification. 
 Cache operations use Spring's annotation parsing, including interfaces, composed annotations, `@AliasFor`, `@Caching`, and `@CacheConfig` defaults. `@CachePut` notifications honor the operation's `cacheManager`, `cacheResolver`, `keyGenerator`, `condition`, and `unless` settings.
 
 Compile your application with `-parameters` to use named arguments such as `#id` in cache expressions. Positional references such as `#p0` work regardless of the compiler setting. The built-in `BasicCache` supports synchronous cache methods.
+
+### Invalidation during loads and writes
+
+If an invalidation event, a local eviction, a `@CachePut` or `cache.put` call, or a disconnection recovery happens while a value is being loaded, that value is returned to the caller but not cached. The next read loads it again. This applies to both `@Cacheable` and `sync = true`.
+
+`@CachePut` does not store the return value. After the method succeeds, it invalidates the key and its dependents and notifies other instances, and the next read loads the value. Only the data source knows the order of concurrent writes, so storing the return value could replace a newer value with an older one. To store a value directly, call `cache.put` and make sure yourself that the value is current.
+
+This cannot help with notifications that are delayed or lost, or with data read after the invalidation from a lagging replica or an old transaction snapshot, so a TTL is still recommended. Calling `cache.get(key)` and then `cache.put(key, value)` yourself counts as a direct write and is not protected; use `cache.get(key, loader)` instead.
 
 ### Time to live and expiration extension
 
@@ -113,11 +121,23 @@ public User find(Long id) {
 
 The fully qualified name is `pers.clare.polarbearcache.annotation.CacheAlive`. Durations such as `PT30S` are also supported. Settings are shared by cache name, so use consistent TTL and extension settings for the same cache to avoid methods overwriting each other's configuration.
 
+If a cache is created before its settings are found, for example by an earlier bean or because of a `@Lazy` bean, the settings are applied to the existing cache. Entries stored without a TTL then expire on the next read. Caches created by a custom `createCache` are not changed.
+
 ### Transaction behavior
 
 The manager creates `TransactionCache`, which extends `BasicCache`. When Spring transaction synchronization is active, `put`, `evict`, `clear`, and `putNotify` are deferred until `afterCommit`; otherwise they execute immediately. As with Spring, `putIfAbsent` executes immediately, including inside a transaction, and rollback does not undo it. `BasicCache` itself always executes operations immediately.
 
+If the result of a commit is unknown, for example because the connection was lost, the data may have been written. Evictions and notifications still run, but no value is stored. The same applies when a scope without an actual transaction fails, for example with `PROPAGATION_SUPPORTS` or `PROPAGATION_NOT_SUPPORTED`, because its earlier writes are not undone.
+
+A value loaded after its key was evicted in the same transaction is not kept after the commit. The eviction takes effect only at commit, so the load could still read old values from other caches.
+
+These operations also take effect when called from another `afterCommit` callback or a `@TransactionalEventListener`; they run in the afterCompletion phase of the same transaction.
+
+If the transaction returned to a savepoint, for example with `PROPAGATION_NESTED`, no value written or loaded before that rollback is cached. Evictions still run.
+
 The `get(key, Callable)` method used by `@Cacheable(sync = true)` loads atomically and caches immediately. A rollback does not undo that cached value. Callers must avoid caching uncommitted data; this library does not provide transaction isolation.
+
+Each key is loaded once at a time while other callers wait. They load again if that load fails or is invalidated. A loader may read or change any cache, including other keys of the same cache, but loads of different keys must not wait for each other.
 
 ## Cache metrics
 
@@ -141,12 +161,16 @@ if (metrics != null) {
 | `getHitCount()`, `getMissCount()` | Reads with or without a valid cached entry. A failed loader still counts as a miss. |
 | `getBypassCount()` | Reads that bypassed the cache while it was unavailable. These reads are included in `getMissCount()`. |
 | `getPutCount()` | Writes through `put` and successful insertions through `putIfAbsent`. |
-| `getEvictCount()` | Total entries successfully removed by key or regex eviction. |
-| `getKeyEvictCount()`, `getRegexEvictCount()` | Entries removed by each kind of eviction. A successful reload keeps the entry and adds zero. |
+| `getEvictCount()` | Entries successfully removed by evicting their key. A successful reload keeps the entry and adds zero. |
+| `getKeyEvictCount()` | Same as `getEvictCount()`. |
 | `getExpiredCount()` | Entries removed or replaced after the TTL from `@CacheAlive` or `polar-bear-cache.duration` expires. Counted when TTL handling processes the entry during a cache operation or a background sweep. |
 | `getClearCount()` | Whole-cache clear operations. |
 | `getRecoveryClearCount()` | Times this cache's storage was discarded during recovery, including retries and discards of empty storage. This has its own count alongside `getClearCount()`. |
+| `getRejectedLoadCount()` | Loaded values that were not kept because the key was invalidated or written during the load, including values from an `onEvict` handler. The caller still receives the value. |
+| `getLoadRetryCount()` | Repeated loads: a `sync = true` caller waited for another load whose value was not kept, or an `onEvict` handler ran again because its value was invalidated while being stored. An ordinary `@Cacheable` never loads twice in one call, so its next read counts as a miss instead. |
 | `getRequestCount()`, `getHitRate()`, `getMissRate()` | Hits plus misses, and the respective fractions of that total. Both rates are `0.0` before the first read. |
+
+`CacheMetricsProvider.getNotificationRetryCount()` returns the attempts to resend failed notifications, successful or not. It belongs to the manager because one notification can cover every cache.
 
 ### Exporting to Prometheus with Spring Boot Actuator
 
@@ -201,11 +225,16 @@ public class PolarBearMetricsConfiguration {
             FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getKeyEvictCount())
                     .tags("cache", cache, "cause", "key")
                     .register(registry);
-            FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getRegexEvictCount())
-                    .tags("cache", cache, "cause", "regex")
-                    .register(registry);
             FunctionCounter.builder("polarbear.cache.entries.removed", metrics, p -> p.getStats(cache).getExpiredCount())
                     .tags("cache", cache, "cause", "ttl")
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.loads.rejected", metrics, p -> p.getStats(cache).getRejectedLoadCount())
+                    .tags("cache", cache)
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.load.retries", metrics, p -> p.getStats(cache).getLoadRetryCount())
+                    .tags("cache", cache)
+                    .register(registry);
+            FunctionCounter.builder("polarbear.cache.notification.retries", metrics, CacheMetricsProvider::getNotificationRetryCount)
                     .register(registry);
         };
     }
@@ -341,6 +370,10 @@ dependencies.depend("UserSummary", key -> "summary:" + key, "User");
 
 The first argument names the dependent cache; subsequent names identify its sources. Invalidation propagates through dependencies. Receiving a remote invalidation also processes local dependencies.
 
+A dependent cache is invalidated only after all of its sources, so a load in between cannot rebuild it from a source that has not been invalidated yet. This order cannot be guaranteed when dependencies form a cycle.
+
+Return `null` from the mapping function to skip the dependent cache. If the function throws, the whole dependent cache is cleared. Eviction works on single keys. To evict several, evict each key, clear the whole cache, or declare the dependency with `true`.
+
 ## Reload and clear callbacks
 
 In this snippet, `cacheManager` is an injected `PolarBearCacheManager`:
@@ -356,6 +389,8 @@ cacheManager.onClear("AllUsers", () -> refreshLocalIndex());
 - Single-key invalidation can invoke the handler even without an existing value, so `oldValue` may be null. Clearing a cache processes its existing entries individually.
 - If a handler throws, the error is logged and removal of the original value is attempted. Remaining invalidations and notifications continue.
 - If the same key is updated while the handler runs, conditional removal or replacement preserves the new value.
+- If the same key is invalidated again while the handler runs, the earlier result is not kept; the later invalidation calls the handler again.
+- `onClear` runs after every dependent cache affected by the same operation has been cleared.
 - Handlers should query the data source directly instead of reading the data being invalidated through the same cache.
 
 ### Programmatic invalidation
@@ -372,12 +407,21 @@ cacheManager.onlyClear();             // Clear all local caches only.
 
 The `only*` methods execute immediately without sending notifications. Named manager methods process dependencies; calling `onlyEvict` or `onlyClear` directly on a cache affects only that cache.
 
+While all caches are being cleared, reads briefly bypass them so that old data is not copied from a cache that has not been cleared yet. Caches with an `onEvict` handler are reloaded first and do not store ordinary loads until the whole clear is done.
+
 ## Custom implementations and migration
 
+- Since 4.1.0, `@CachePut` invalidates and notifies instead of storing the return value, which is loaded again on the next read. If a value exists only in the cache, with no data source to load it from, call `cache.put` and `putNotify` directly instead. Custom caches that do not extend `BasicCache` still receive `put` and `putNotify`.
+- 4.1.0 removes `CachePutAop`, `CachePutConfig`, and `CacheAnnotationFactory.getCachePuts`; the cache interceptor now sends the notifications. Custom aspects should call `PolarBearCache.evict` instead.
+- 4.1.0 removes `regex:` eviction, `CacheKeyUtil`, and `CacheStats.getRegexEvictCount()`. A key that starts with `regex:` is now an ordinary key and evicts only the identical entry, without an error, so check that you do not use it before upgrading. Remove any metric that calls `getRegexEvictCount()`.
+- Reactive return types such as `Mono` and `Flux` are not supported: `@Cacheable` throws `UnsupportedOperationException`. `@CachePut` may return a `CompletableFuture`; it invalidates and notifies once the future completes.
+- During a rolling upgrade, old and new versions interpret notifications whose key starts with `regex:` differently. Replace any remaining use before upgrading.
 - `PolarBearCache.putNotify(String key)` is required. Custom implementations must explicitly provide notification behavior.
 - Custom `PolarBearCacheEventService` implementations must implement the invalidation version contract.
 - The Composite manager, EventSender, and EventReceiver have been removed. Event handling is integrated into each manager.
 - Logging uses the SLF4J API. The application supplies the logging backend.
+- `@Cacheable` now writes through `BasicCache.putLoaded`. Subclasses that override `put` to intercept writes must also override it. The manager clears caches through `clearStorage`, so subclasses that override `onlyClear` should override that method instead.
+- `@CachePut` and the protection during loads require Spring's default proxy mode; AspectJ mode is not supported, and a custom `CacheInterceptor` must extend `CacheLoadInterceptor`. Otherwise startup fails, because `@CachePut` would update only the local instance without notifying the others.
 - BasicCache converts keys to strings. Distinct keys must have distinguishable string representations.
 - By default, there is no TTL or capacity limit. Use an appropriate invalidation strategy when caching many distinct keys.
 
@@ -438,7 +482,7 @@ flowchart TB
 - Reads use local cached values when available. Cache misses load from the database and populate the local cache when caching conditions permit.
 - Mutations process the local cache and notify other instances to invalidate their copies. Managers ignore their own UUID and do not rebroadcast received notifications. Retry records belong to the manager; a successful send conditionally removes the prior record, and each retry batch stops at its first failure.
 - When the event service is unavailable, reads bypass the cache. After recovery, a changed invalidation version causes old local storage to be discarded.
-- This diagram shows the invalidation path. `@CachePut` stores the return value locally, and reload handlers can refresh entries instead of removing them. Delivery delays allow instances to temporarily observe different values, so strong consistency is not guaranteed.
+- This diagram shows the invalidation path. Reload handlers can refresh entries instead of removing them. Delivery delays allow instances to temporarily observe different values, so strong consistency is not guaranteed.
 
 ### Local reads
 
@@ -505,7 +549,7 @@ sequenceDiagram
     A-->>Client: Return result
 ```
 
-This example uses the default invalidation after method execution. Event reception is asynchronous and may finish after the caller receives the result. The two receive branches do not imply a delivery order across instances. For `@CachePut`, Spring stores the return value locally, then the notification logic processes dependencies and sends an invalidation event.
+This example uses the default invalidation after method execution. Event reception is asynchronous and may finish after the caller receives the result. The two receive branches do not imply a delivery order across instances. `@CachePut` follows the same flow.
 
 ### Disconnection and recovery
 

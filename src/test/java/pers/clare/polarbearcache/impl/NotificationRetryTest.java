@@ -3,18 +3,59 @@ package pers.clare.polarbearcache.impl;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import pers.clare.polarbearcache.PolarBearCache;
 import pers.clare.polarbearcache.PolarBearCacheEventService;
 import pers.clare.polarbearcache.PolarBearCacheProperties;
 import pers.clare.polarbearcache.proccessor.CacheAnnotationFactory;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class NotificationRetryTest {
+    @Test
+    void tooManyFailuresAreReplacedByOneClearAll() {
+        PolarBearCacheEventService events = mock(PolarBearCacheEventService.class, withSettings().stubOnly());
+        List<String> sent = new ArrayList<>();
+        AtomicBoolean online = new AtomicBoolean();
+        doAnswer(invocation -> {
+            if (!online.get()) throw new IllegalStateException("offline");
+            String message = invocation.getArgument(0);
+            sent.add(message.substring(message.indexOf('\n', message.indexOf('\n') + 1) + 1));
+            return null;
+        }).when(events).send(anyString());
+        BasicCacheManager manager = manager(events, new PolarBearCacheProperties());
+        try {
+            for (int i = 0; i <= BasicCacheManager.MAX_FAILED_NOTIFICATIONS; i++) manager.evictNotify("cache", "key" + i);
+            manager.evictNotify("cache", "later");
+            online.set(true);
+            manager.retryNotifications();
+            sent.sort(null);
+            assertEquals(List.of("", "cache\nlater"), sent);
+        } finally {
+            manager.destroy();
+        }
+    }
+
+    @Test
+    void failingCacheDoesNotStopExpirationOfOthers() {
+        BasicCacheManager manager = manager(null, new PolarBearCacheProperties());
+        try {
+            PolarBearCache broken = mock(PolarBearCache.class);
+            doThrow(new IllegalStateException("broken")).when(broken).expire(anyLong());
+            manager.cacheMap.put("broken", broken);
+            assertDoesNotThrow(manager::expire);
+        } finally {
+            manager.destroy();
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {0, 1})
     void retryBatchStopsAtFirstFailureAndKeepsRemainingNotifications(int successesBeforeFailure) {
@@ -59,10 +100,12 @@ class NotificationRetryTest {
         BasicCacheManager manager = manager(events, new PolarBearCacheProperties());
         try {
             notify(manager, body);
+            assertEquals(0, manager.getMetricsProvider().getNotificationRetryCount());
             manager.retryNotifications();
             manager.retryNotifications();
             manager.retryNotifications();
             verify(events, times(3)).send(endsWith("\n" + body));
+            assertEquals(2, manager.getMetricsProvider().getNotificationRetryCount());
         } finally {
             manager.destroy();
         }

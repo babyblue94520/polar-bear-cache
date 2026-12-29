@@ -10,9 +10,10 @@ public class CacheMetricsCollector {
     private final LongAdder putCount = new LongAdder();
     private final LongAdder bypassCount = new LongAdder();
     private final LongAdder keyEvictCount = new LongAdder();
-    private final LongAdder regexEvictCount = new LongAdder();
     private final LongAdder expiredCount = new LongAdder();
     private final LongAdder recoveryClearCount = new LongAdder();
+    private final LongAdder rejectedLoadCount = new LongAdder();
+    private final LongAdder loadRetryCount = new LongAdder();
 
     public CacheMetricsCollector(String cacheName) {
         this.cacheName = cacheName;
@@ -34,10 +35,6 @@ public class CacheMetricsCollector {
         keyEvictCount.increment();
     }
 
-    public void recordRegexEvict(long count) {
-        if (count > 0) regexEvictCount.add(count);
-    }
-
     public void recordExpiration() {
         expiredCount.increment();
     }
@@ -54,16 +51,23 @@ public class CacheMetricsCollector {
         putCount.increment();
     }
 
+    public void recordRejectedLoad() {
+        rejectedLoadCount.increment();
+    }
+
+    public void recordLoadRetry() {
+        loadRetryCount.increment();
+    }
+
     public CacheStats toSnapshot() {
         long hits = Math.max(0, hitCount.sum());
         long bypasses = Math.max(0, bypassCount.sum());
         long misses = Math.max(0, missCount.sum() + bypasses);
         long keyEvicts = Math.max(0, keyEvictCount.sum());
-        long regexEvicts = Math.max(0, regexEvictCount.sum());
-        long evicts = Math.max(0, keyEvicts + regexEvicts);
         long clears = Math.max(0, clearCount.sum());
         long puts = Math.max(0, putCount.sum());
-        return new CacheStats(cacheName, hits, misses, evicts, clears, puts, bypasses, keyEvicts,
-                regexEvicts, Math.max(0, expiredCount.sum()), Math.max(0, recoveryClearCount.sum()));
+        return new CacheStats(cacheName, hits, misses, keyEvicts, clears, puts, bypasses, keyEvicts,
+                Math.max(0, expiredCount.sum()), Math.max(0, recoveryClearCount.sum()),
+                Math.max(0, rejectedLoadCount.sum()), Math.max(0, loadRetryCount.sum()));
     }
 }
