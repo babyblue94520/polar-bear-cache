@@ -18,6 +18,13 @@ public interface CacheMetricsProvider {
     CacheStats getStats(String cacheName);
 
     /**
+     * Returns the number of attempts to resend a failed notification, whether or not they succeeded.
+     */
+    default long getNotificationRetryCount() {
+        return 0;
+    }
+
+    /**
      * Returns statistics snapshots for all caches that collect metrics.
      */
     Map<String, CacheStats> getAllStats();

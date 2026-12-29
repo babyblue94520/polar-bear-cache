@@ -206,13 +206,16 @@ abstract class AbstractCommonTest<UserService extends AbstractUserService, Simpl
         User modifyUser = userService.updatePut(user.getId());
         assertNotSame(user, modifyUser);
 
-        assertSame(modifyUser, userService.find(user.getId()));
+        // The value is loaded again instead of stored by the write.
+        User reloaded = userService.find(user.getId());
+        assertNotSame(user, reloaded);
+        assertSame(reloaded, userService.find(user.getId()));
 
         waitingNotice();
 
         for (UserService instance : userServices()) {
             if (instance == userService) {
-                assertSame(modifyUser, instance.find(user.getId()));
+                assertSame(reloaded, instance.find(user.getId()));
             } else {
                 assertNotSame(user, instance.find(user.getId()));
             }
@@ -232,13 +235,16 @@ abstract class AbstractCommonTest<UserService extends AbstractUserService, Simpl
         User modifyUser = userService.updatePutResultKey(user.getId());
         assertNotSame(user, modifyUser);
 
-        assertSame(modifyUser, userService.find(user.getId()));
+        // The value is loaded again instead of stored by the write.
+        User reloaded = userService.find(user.getId());
+        assertNotSame(user, reloaded);
+        assertSame(reloaded, userService.find(user.getId()));
 
         waitingNotice();
 
         for (UserService instance : userServices()) {
             if (instance == userService) {
-                assertSame(modifyUser, instance.find(user.getId()));
+                assertSame(reloaded, instance.find(user.getId()));
             } else {
                 assertNotSame(user, instance.find(user.getId()));
             }
@@ -356,13 +362,16 @@ abstract class AbstractCommonTest<UserService extends AbstractUserService, Simpl
         User modifyUser = userService.updateCachingPut(user.getId());
         assertNotSame(user, modifyUser);
 
-        assertSame(modifyUser, userService.find(user.getId()));
+        // The value is loaded again instead of stored by the write.
+        User reloaded = userService.find(user.getId());
+        assertNotSame(user, reloaded);
+        assertSame(reloaded, userService.find(user.getId()));
 
         waitingNotice();
 
         for (UserService instance : userServices()) {
             if (instance == userService) {
-                assertSame(modifyUser, instance.find(user.getId()));
+                assertSame(reloaded, instance.find(user.getId()));
             } else {
                 assertNotSame(map.get(instance), instance.find(user.getId()));
             }

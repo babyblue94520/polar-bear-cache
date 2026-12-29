@@ -9,9 +9,10 @@ public class CacheStats {
     private final long putCount;
     private final long bypassCount;
     private final long keyEvictCount;
-    private final long regexEvictCount;
     private final long expiredCount;
     private final long recoveryClearCount;
+    private final long rejectedLoadCount;
+    private final long loadRetryCount;
 
     public CacheStats(
             String cacheName
@@ -21,7 +22,7 @@ public class CacheStats {
             , long clearCount
             , long putCount
     ) {
-        this(cacheName, hitCount, missCount, evictCount, clearCount, putCount, 0, 0, 0, 0, 0);
+        this(cacheName, hitCount, missCount, evictCount, clearCount, putCount, 0, 0, 0, 0, 0, 0);
     }
 
     CacheStats(
@@ -33,9 +34,10 @@ public class CacheStats {
             , long putCount
             , long bypassCount
             , long keyEvictCount
-            , long regexEvictCount
             , long expiredCount
             , long recoveryClearCount
+            , long rejectedLoadCount
+            , long loadRetryCount
     ) {
         this.cacheName = cacheName;
         this.hitCount = hitCount;
@@ -45,9 +47,10 @@ public class CacheStats {
         this.putCount = putCount;
         this.bypassCount = bypassCount;
         this.keyEvictCount = keyEvictCount;
-        this.regexEvictCount = regexEvictCount;
         this.expiredCount = expiredCount;
         this.recoveryClearCount = recoveryClearCount;
+        this.rejectedLoadCount = rejectedLoadCount;
+        this.loadRetryCount = loadRetryCount;
     }
 
     public CacheStats(
@@ -75,7 +78,7 @@ public class CacheStats {
     }
 
     /**
-     * Returns the number of entries removed by key or pattern eviction.
+     * Returns the number of entries removed by eviction.
      * Reloads, whole-cache clears, and expiration are excluded.
      */
     public long getEvictCount() {
@@ -92,11 +95,6 @@ public class CacheStats {
         return keyEvictCount;
     }
 
-    /** Returns the number of entries removed by regex eviction. */
-    public long getRegexEvictCount() {
-        return regexEvictCount;
-    }
-
     /** Returns the number of expired entries removed or replaced by TTL handling. */
     public long getExpiredCount() {
         return expiredCount;
@@ -109,6 +107,21 @@ public class CacheStats {
     /** Returns the number of times this cache's storage was discarded during recovery. */
     public long getRecoveryClearCount() {
         return recoveryClearCount;
+    }
+
+    /**
+     * Returns the number of loaded values not kept because the key was invalidated or written meanwhile.
+     */
+    public long getRejectedLoadCount() {
+        return rejectedLoadCount;
+    }
+
+    /**
+     * Returns the number of repeated loads: by callers that waited for a synchronized load whose value was not kept,
+     * and by onEvict handlers whose value was invalidated while being stored.
+     */
+    public long getLoadRetryCount() {
+        return loadRetryCount;
     }
 
     public long getPutCount() {
@@ -138,10 +151,11 @@ public class CacheStats {
                 ", bypassCount=" + bypassCount +
                 ", evictCount=" + evictCount +
                 ", keyEvictCount=" + keyEvictCount +
-                ", regexEvictCount=" + regexEvictCount +
                 ", expiredCount=" + expiredCount +
                 ", clearCount=" + clearCount +
                 ", recoveryClearCount=" + recoveryClearCount +
+                ", rejectedLoadCount=" + rejectedLoadCount +
+                ", loadRetryCount=" + loadRetryCount +
                 ", putCount=" + putCount +
                 ", requestCount=" + getRequestCount() +
                 ", hitRate=" + getHitRate() +
