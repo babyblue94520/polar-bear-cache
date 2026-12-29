@@ -1,7 +1,6 @@
 package pers.clare.polarbearcache;
 
 import org.springframework.cache.Cache;
-import org.springframework.lang.Nullable;
 import pers.clare.polarbearcache.metrics.CacheStats;
 
 @SuppressWarnings("unused")
@@ -20,7 +19,6 @@ public interface PolarBearCache extends Cache {
     /**
      * Returns a statistics snapshot, or {@code null} when this cache does not collect metrics.
      */
-    @Nullable
     default CacheStats getStats() {
         return null;
     }

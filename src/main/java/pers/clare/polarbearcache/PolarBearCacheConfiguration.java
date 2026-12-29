@@ -1,8 +1,10 @@
 package pers.clare.polarbearcache;
 
 import org.springframework.cache.annotation.EnableCaching;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import pers.clare.polarbearcache.aop.CacheLoadInterceptorProcessor;
 import pers.clare.polarbearcache.proccessor.CacheAnnotationFactory;
 
 @SuppressWarnings("SpringFacetCodeInspection")
@@ -10,5 +12,10 @@ import pers.clare.polarbearcache.proccessor.CacheAnnotationFactory;
 @EnableCaching
 @Configuration
 public class PolarBearCacheConfiguration {
+
+    @Bean
+    static CacheLoadInterceptorProcessor cacheLoadInterceptorProcessor() {
+        return new CacheLoadInterceptorProcessor();
+    }
 
 }

@@ -1,8 +1,5 @@
 package pers.clare.polarbearcache.impl;
 
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-
 /**
  * Defers mutations and notifications until commit when transaction synchronization
  * is active. Like Spring's transaction-aware cache, putIfAbsent and callable loads
@@ -15,61 +12,29 @@ public class TransactionCache extends BasicCache {
         super(manager, name, effectiveTime, extension);
     }
 
-
     @Override
     public void put(Object key, Object value) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    TransactionCache.super.put(key, value);
-                }
-            });
-        } else {
-            super.put(key, value);
-        }
+        AfterCommit.run(() -> super.put(key, value), () -> super.onlyEvict(String.valueOf(key)));
+    }
+
+    @Override
+    protected void putLoaded(Object key, Object value, LoadMark mark) {
+        AfterCommit.run(() -> super.putLoaded(key, value, mark), () -> { });
     }
 
     @Override
     public void evict(Object key) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    TransactionCache.super.evict(key);
-                }
-            });
-        } else {
-            super.evict(key);
-        }
+        AfterCommit.run(() -> super.evict(key));
     }
 
     @Override
     public void clear() {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    TransactionCache.super.clear();
-                }
-            });
-        } else {
-            super.clear();
-        }
+        AfterCommit.run(super::clear);
     }
 
     @Override
     public void putNotify(String key) {
         if (key == null) return;
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    TransactionCache.super.putNotify(key);
-                }
-            });
-        } else {
-            super.putNotify(key);
-        }
+        AfterCommit.run(() -> super.putNotify(key));
     }
 }

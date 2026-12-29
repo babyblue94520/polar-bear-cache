@@ -24,6 +24,27 @@ class CacheRecoveryTest {
         verifyConcurrentRecovery(true);
     }
 
+    @Test
+    void failingCustomCacheKeepsCachesBypassedUntilItIsCleared() {
+        PolarBearCacheEventService service = mock(PolarBearCacheEventService.class);
+        when(service.isAvailable()).thenReturn(true);
+        BasicCacheManager manager = new BasicCacheManager(
+                new CacheAnnotationFactory(), new PolarBearCacheProperties(), null, service);
+        try {
+            PolarBearCache custom = mock(PolarBearCache.class);
+            doThrow(new IllegalStateException("broken")).doNothing().when(custom).onlyClear();
+            manager.cacheMap.put("custom", custom);
+            manager.getCache("cache").put("key", "old");
+            when(service.getInvalidationVersion()).thenReturn(1L);
+            assertNull(manager.getCache("cache").get("key"));
+            assertNotEquals(CacheAvailability.AVAILABLE, manager.getMetricsProvider().getAvailability());
+            assertTrue(manager.isCacheable());
+            assertNull(manager.getCache("cache").get("key"));
+        } finally {
+            manager.destroy();
+        }
+    }
+
     private void verifyConcurrentRecovery(boolean interruptRecovery) throws Exception {
         PolarBearCacheEventService service = mock(PolarBearCacheEventService.class);
         when(service.isAvailable()).thenReturn(true);

@@ -1,7 +1,6 @@
 package pers.clare.polarbearcache;
 
 import org.springframework.cache.CacheManager;
-import org.springframework.lang.Nullable;
 import pers.clare.polarbearcache.metrics.CacheMetricsProvider;
 
 import java.util.function.BiFunction;
@@ -57,7 +56,6 @@ public interface PolarBearCacheManager extends CacheManager {
     /**
      * Returns the metrics provider, or {@code null} when this manager does not expose metrics.
      */
-    @Nullable
     default CacheMetricsProvider getMetricsProvider() {
         return null;
     }
